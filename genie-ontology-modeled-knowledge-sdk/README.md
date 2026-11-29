@@ -4,12 +4,12 @@ A developer toolkit that automates the end-to-end standup of modeled knowledge f
 
 Codifies the Rapid Ontology Standup methodology into a repeatable, metadata-driven pipeline orchestrated by [genie-build-waves](../genie-build-waves/README.md) Lakeflow Jobs and deployed as Declarative Automation Bundles.
 
-**Status: build-0 complete** (waves 0-0 to 0-10 passed their gates; wave 0-10 wrote these docs). The library, six skills, two bundle templates, the run kit and the init tool exist, and the SDK was dogfooded end to end on `samples.tpch` (7 metric views registered, 1 Genie Agent deployed, 93.3% baseline benchmark accuracy). UC Pages were dry-run only (no Discover domain). Gaps for build 1: [build-0 observations](docs/build-0-observations.md) and [build-1 requests](docs/plans/build-1/REQUESTS.md).
+**Status: build 1 in its last wave** (wave 1-17, documentation; the build verdict is recorded in [docs/sessions/INDEX.md](docs/sessions/INDEX.md)). Build 1 added CI, a versioned wheel (now `0.1.1`, see [CHANGELOG.md](CHANGELOG.md)), skills published to Unity Catalog, a guided setup notebook, a fixed run kit, exhaustive metric-view-first tuning of the TPC-H agent (tuning split 83.8% -> 94.8%, holdout 83.3% -> 97.6%, no agent instruction changes), an independent report simulation (83.75%) and a customer-path child build on a second domain (`samples.bakehouse`, verdict passed). Gaps for build 2: [build-1 observations](docs/build-1-observations.md) and the proposed [build-2 requests](docs/plans/build-2/REQUESTS.md). Build-0 history: [build-0 observations](docs/build-0-observations.md), [build-1 requests](docs/plans/build-1/REQUESTS.md).
 
 ## Quickstart
 
 1. Read the [usage guide](docs/usage.md) (prerequisites, overrides files, running a build).
-2. Run the `notebooks/init_ontology_project` notebook on serverless: fill the widgets, fix any `validate_config` / `check_access` problem, then set `target_dir` and scaffold your project.
+2. Install the SDK wheel (see [Getting the SDK](#getting-the-sdk)) and run the guided `notebooks/init_ontology_project` notebook on serverless: fill the widgets, fix any `check_prereqs` / `validate_config` / `check_access` problem, then set `target_dir` and scaffold your project. Run it from a copy, not inside the SDK Git folder ([usage guide](docs/usage.md)).
 3. Write the two gitignored `variable-overrides.json` files, render the agent files and run `databricks bundle validate --strict` on both bundles.
 4. Deploy a genie-build-waves instance for the project with the [run kit](templates/run/README.md) manifest and start the build.
 5. Compare your outputs with the [TPC-H example](examples/tpch/README.md).
@@ -56,10 +56,13 @@ Package layout and module contracts: [docs/design/sdk-layout.md](docs/design/sdk
 | [config.py](src/genie_ontology_modeled_knowledge_sdk/config.py) | `sdk_config.json` input contract: load, `validate_config`, `check_access` |
 | [mv_yaml.py](src/genie_ontology_modeled_knowledge_sdk/mv_yaml.py) | metric view YAML: load, token substitution, rules MV001-MV007, `render_ddl`, `validate` CLI |
 | [manifest.py](src/genie_ontology_modeled_knowledge_sdk/manifest.py) | `manifest.json` for the forEach registration job |
-| [geniespace.py](src/genie_ontology_modeled_knowledge_sdk/geniespace.py) | Genie Agent planning (50-view rule), `build_space`, `validate_space`, domain manifest, `render` CLI |
-| [pages.py](src/genie_ontology_modeled_knowledge_sdk/pages.py) | glossary parsing and UC Pages upsert (dry run first) |
-| [benchmark.py](src/genie_ontology_modeled_knowledge_sdk/benchmark.py) | benchmark questions, Genie runs and scoring |
-| [scaffold.py](src/genie_ontology_modeled_knowledge_sdk/scaffold.py) | `scaffold_project` and CLI: copies templates, run kit and vendored modules into a project |
+| [geniespace.py](src/genie_ontology_modeled_knowledge_sdk/geniespace.py) | Genie Agent planning (split at `min(max_metric_views_per_agent, 30)`), `build_space`, `validate_space`, domain manifest, `render` CLI |
+| [pages.py](src/genie_ontology_modeled_knowledge_sdk/pages.py) | glossary parsing, `write_terms`, domain-scoped UC Pages upsert (draft by default, dry run first) |
+| [benchmark.py](src/genie_ontology_modeled_knowledge_sdk/benchmark.py) | benchmark folders, coverage, holdout split, Genie evaluation runs, scoring, accuracy history and asymptote stop rule |
+| [targets.py](src/genie_ontology_modeled_knowledge_sdk/targets.py) | resolved deploy target (`catalog`, `schema`, `warehouse_id`) from `bundle summary` |
+| [setup_project.py](src/genie_ontology_modeled_knowledge_sdk/setup_project.py) | guided setup: prerequisite checks, overrides and vars files |
+| [skills_publish.py](src/genie_ontology_modeled_knowledge_sdk/skills_publish.py) | publish `skills/` to Unity Catalog |
+| [scaffold.py](src/genie_ontology_modeled_knowledge_sdk/scaffold.py) | `scaffold_project` and CLI: copies templates and the run kit into a project (vendored modules only with `vendor=True`) |
 
 ## Skills
 
@@ -72,7 +75,7 @@ Package layout and module contracts: [docs/design/sdk-layout.md](docs/design/sdk
 | [ontology-agent-curation](skills/ontology-agent-curation/SKILL.md) | `.geniespace.json` agents, sample questions, example SQL |
 | [ontology-tuning](skills/ontology-tuning/SKILL.md) | benchmark, metric-view-first tuning plan |
 
-The skills live only in this folder in build-0. Build sessions load them from the run-as user's workspace skills folder; publishing them to Unity Catalog is build-1 request R1.
+Build 1 publishes the skills to Unity Catalog (`notebooks/publish_skills`); sessions load them by Unity Catalog id or fall back to the workspace folder ([docs/skills/README.md](docs/skills/README.md)). A skill published while a job task runs is not visible to that task, and the customer-path child sessions all used the fallback ([build-1 observations](docs/build-1-observations.md) rows 22 and 37). Overlap with platform skills and precedence: [skills/README.md](skills/README.md).
 
 ## Templates
 
@@ -87,16 +90,18 @@ The skills live only in this folder in build-0. Build sessions load them from th
 
 ## TPC-H example
 
-[examples/tpch](examples/tpch/README.md) was scaffolded by the SDK and filled by build-0 waves 0-4 to 0-9:
+[examples/tpch](examples/tpch/README.md) was scaffolded by the SDK, filled by build-0 waves 0-4 to 0-9 and refreshed by build 1 (wheel-installed registration, draft UC Pages, exhaustive tuning, report simulation):
 
 | Output | Result |
 |---|---|
 | [Domain/subdomain proposal](examples/tpch/docs/research/05_domain_subdomain_proposal.md) | `tpch_supply_chain`: sales, fulfillment, procurement; 23 glossary terms |
 | [Data model summary](examples/tpch/docs/data_profiles/data_model_summary.md) | 8 table profiles, 10 verified many-to-one joins |
 | [Registration results](examples/tpch/docs/registration/registration_results.md) | 7 metric views registered, smoke and cardinality pass |
-| [Pages registration](examples/tpch/docs/pages/pages_registration.md) | dry run only; needs a Discover domain |
+| [Pages registration](examples/tpch/docs/pages/pages_registration.md) | 23 glossary terms as DRAFT pages in a development domain (build 1) |
 | [Agent validation](examples/tpch/docs/deployment/agent_validation.md) | 1 Genie Agent, 3/3 probes succeeded |
-| [Benchmark results](examples/tpch/docs/tuning/benchmark_results.md) | 15 questions, 93.3% baseline accuracy |
+| [Benchmark results](examples/tpch/docs/tuning/benchmark_results.md) | build 0: 15 questions, 93.3% baseline accuracy |
+| [Tuning summary](examples/tpch/docs/tuning/tuning_summary.md) | build 1: tuning split 83.8% -> 94.8%, holdout 83.3% -> 97.6%, converged after 5 iterations, MV-first |
+| [Report simulation](examples/tpch/docs/evaluation/report_simulation_results.md) | build 1: 4 personas, 40 turns, 83.75% |
 
 The older hand-written examples (`examples/dab1_metric_views/`, `examples/dab2_genie_agents/`, `examples/metric_views/`, `examples/agents/`) are kept as history; the templates replace them.
 
@@ -170,6 +175,10 @@ Manifest: [docs/plans/waves.json](docs/plans/waves.json). The original pipeline-
 | Build-0 code review | [docs/reviews/2026-11-25_build-0-sdk-review.md](docs/reviews/2026-11-25_build-0-sdk-review.md) |
 | Build-1 requests (R1-R9, owner-accepted) | [docs/plans/build-1/REQUESTS.md](docs/plans/build-1/REQUESTS.md) |
 | Build-0 observations (skill gaps, template fixes) | [docs/build-0-observations.md](docs/build-0-observations.md) |
+| Build-1 plan index (waves 1-0 to 1-17) | [docs/plans/build-1/INDEX.md](docs/plans/build-1/INDEX.md) |
+| Build-1 observations (skill gaps, template fixes, platform limits) | [docs/build-1-observations.md](docs/build-1-observations.md) |
+| Customer-path run report | [docs/customer-path/run_report.md](docs/customer-path/run_report.md) |
+| Build-2 requests (B1-B11, proposed) | [docs/plans/build-2/REQUESTS.md](docs/plans/build-2/REQUESTS.md) |
 
 ## Project Memory
 
