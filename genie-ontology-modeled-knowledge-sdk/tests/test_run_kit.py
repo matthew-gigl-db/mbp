@@ -169,6 +169,19 @@ def test_tuning_and_report_waves(manifest):
     assert {"benchmark_coverage", "asymptote", "report_simulation"} <= checks
 
 
+def test_asymptote_gate_has_owner_acceptance_path(manifest):
+    """An exhausted tuning curve can be accepted by the owner through a committed file, not a status note.
+
+    P1-6 bakehouse run 409860738864401: the owner accepted the curve, but the wave 13 gate recomputes
+    benchmark.asymptote and had no accept path, so the build could not reach wave 14.
+    """
+    wave = next(w for w in manifest["waves"] if "asymptote" in w.get("required_checks", []))
+    line = next(g for g in wave["gate"] if "check 'asymptote'" in g)
+    assert "docs/tuning/owner_acceptance.md" in line
+    plan = (RUN_DIR / "plans" / "12_tuning_iteration.md").read_text()
+    assert "docs/tuning/owner_acceptance.md" in plan and "never writes that file" in plan
+
+
 def test_registration_wave_has_wheel_prereq(manifest):
     reg = next(w for w in manifest["waves"] if w["name"] == "Metric View Registration")
     assert any(p["session_id"] == "P-wheel" and "0.1.0" in p["title"] for p in reg["manual_prereqs"])

@@ -146,7 +146,7 @@ Every step 1-8 that applies is tried in an earlier iteration; a step that does n
 `benchmark.asymptote(history)` returns `{reached, reason, fix_iterations, last_deltas_pp, holdout_gap_pp, exhausted}`. It is reached when at least `MIN_FIX_ITERATIONS` plans were applied, the tuning-split accuracy gained less than `ASYMPTOTE_DELTA_PP` in each of the last `ASYMPTOTE_WINDOW` iterations (or is 100%), and the latest holdout accuracy is within `HOLDOUT_TOLERANCE_PP` of its best.
 
 * **Conditional iterations** (after the required plans): first run `asymptote`. If `reached`, write `iterations/<kk>.md` with `converged at iteration <j>` and the `asymptote` output, change nothing else, and finish.
-* If `exhausted` (not reached after `MAX_FIX_ITERATIONS` plans), say so plainly in `tuning_summary.md`; the owner decides whether to add iterations.
+* If `exhausted` (not reached after `MAX_FIX_ITERATIONS` plans), say so plainly in `tuning_summary.md`; the owner decides whether to add iterations or to accept the curve by committing `docs/tuning/owner_acceptance.md` (date, the accepted `asymptote` output, why). Never write that file yourself.
 * A falling holdout while the tuning split rises is overfitting: revert the latest agent-layer changes first.
 
 ## 9. Summary

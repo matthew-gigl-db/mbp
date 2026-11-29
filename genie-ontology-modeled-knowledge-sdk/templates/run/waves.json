@@ -526,7 +526,7 @@
       "gate": [
         "All session status files have status pass",
         "Either docs/tuning/iterations/06.md records a full iteration (tuning_plan_06.md applied, new accuracy_history.json entry from an evaluation after this build run started) or 'converged at iteration <j>'; report as check 'iteration_06'",
-        "benchmark.asymptote over docs/tuning/accuracy_history.json returns reached=true with at least 3 completed fix iterations (tuning plans 01-03 applied); report as check 'asymptote'. If it is not reached after iteration 6 this check fails and the owner decides whether to append iterations",
+        "benchmark.asymptote over docs/tuning/accuracy_history.json returns reached=true with at least 3 completed fix iterations (tuning plans 01-03 applied); report as check 'asymptote'. If it is not reached after iteration 6, the check passes only when docs/tuning/owner_acceptance.md exists and records the owner's decision to accept the curve (date, the benchmark.asymptote output it accepts, and why); report that path and the asymptote output in the check detail. Without that file the check fails and the owner decides whether to append iterations or accept the curve by committing docs/tuning/owner_acceptance.md",
         "docs/tuning/tuning_summary.md has the accuracy curve (tuning and holdout per iteration), every change by ladder step, and every remaining failure with its category and exhausted ladder steps; report as check 'tuning_summary'",
         "Every change to an agent instruction or example SQL since the baseline has an exhaustion record in the tuning plans; report as check 'mv_first'. Accuracy targets are recorded in tuning_summary.md, not gated"
       ],

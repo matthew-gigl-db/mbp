@@ -20,7 +20,7 @@ One tuning iteration per session: session 12 = iteration 1 ... session 17 = iter
 ## Acceptance Criteria
 - [ ] A new `accuracy_history.json` entry from an evaluation after this build run started, or a 'converged' record.
 - [ ] If any metric view YAML changed, `register_metric_views` has a `SUCCESS` run after the change.
-- [ ] Session 17: `benchmark.asymptote` returns `reached=true` with at least 3 completed fix iterations.
+- [ ] Session 17: `benchmark.asymptote` returns `reached=true` with at least 3 completed fix iterations, or (when it is not reached after iteration 6) the owner has committed `docs/tuning/owner_acceptance.md` accepting the curve. Session 17 never writes that file; without it the session ends `fail` and the owner decides whether to append iterations or accept.
 
 ## Owned Paths
 - `docs/tuning/**`, `docs/semantics/**`, `docs/pages/**`, `ontology-metric-views/metric_views/**`, `ontology-genie-agents/agents/**`
