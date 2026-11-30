@@ -2,9 +2,11 @@
 
 All notable changes to the Genie Ontology Modeled Knowledge SDK. The version has one source, `pyproject.toml`; `genie_ontology_modeled_knowledge_sdk.__version__` reads it (see `tests/test_version.py`).
 
-## Unreleased
+## 0.1.2 (2026-11-30)
 
-* `databricks-sdk` floor raised to `>=0.171.0,<1` (the latest release on 2026-11-30); the CI floor matrix entry follows. The published 0.1.1 wheel still declares `>=0.45.0,<1` until the next version is built.
+* `databricks-sdk` floor raised to `>=0.171.0,<1` (the latest release on 2026-11-30); the CI floor matrix entry follows.
+* Includes the post-0.1.1 build-1 changes outside `src/`: project-specific bundle names in the templates, the run kit fixes (agents bundle validated from wave 4, the wave 13 owner-acceptance path) and the `ontology-tuning` skill text.
+* Templates, the TPC-H dogfood and `notebooks/publish_skills` pin `sdk_version` `0.1.2`. Deploying the SDK bundle replaces the volume's wheel, so projects pinned to 0.1.1 must re-pin and redeploy ([B2](docs/plans/build-2/REQUESTS.md#b2-keep-older-wheel-versions)).
 
 ## 0.1.1 (build 1, republished 2026-11-26)
 
