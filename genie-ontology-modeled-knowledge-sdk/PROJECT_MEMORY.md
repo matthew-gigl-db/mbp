@@ -116,7 +116,7 @@ The list below is kept as the historical record. Details and evidence: [2026-11-
 5. Owner items from build-0: Pages are now session 31 of build 1 (drafts in the development domain); the placeholder deletion is build-1 P1-5.
 6. ~~Plan build 1~~ (done 2026-11-25). ~~Run build 1~~ (done 2026-11-29, verdict passed; P1-6 child build passed).
 7. Owner opens and merges the build-1 PR from `mg-genie-ontology-build-1-plan` (description in the [release session summary](docs/sessions/2026-11-30_build-1-release-0.1.2-and-pr.md)).
-8. Owner follow-ups: move `ci/` files to `.github/workflows/` with a pinned publish-skills SHA (B12); run `publish_skills` for the post-0.1.1 `ontology-tuning` skill text (B14); decide on the orphan event-log schema (B8); drop the `scratch_*` metric views; re-evaluate the reworded x032 / x062.
+8. Owner follow-ups: move `ci/` files to `.github/workflows/` with a pinned publish-skills SHA (B12); ~~run `publish_skills` for the post-0.1.1 `ontology-tuning` skill text~~ (done 2026-11-30; B14 itself stays open); decide on the orphan event-log schema (B8); drop the `scratch_*` metric views; re-evaluate the reworded x032 / x062.
 9. Plan build 2 from B1-B16 (B2 done in 0.1.2 except the `check_prereqs` follow-up).
 
 ## Build-1 decisions
