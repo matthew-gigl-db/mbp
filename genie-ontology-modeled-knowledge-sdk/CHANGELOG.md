@@ -2,6 +2,10 @@
 
 All notable changes to the Genie Ontology Modeled Knowledge SDK. The version has one source, `pyproject.toml`; `genie_ontology_modeled_knowledge_sdk.__version__` reads it (see `tests/test_version.py`).
 
+## Unreleased
+
+* `databricks-sdk` floor raised to `>=0.171.0,<1` (the latest release on 2026-11-30); the CI floor matrix entry follows. The published 0.1.1 wheel still declares `>=0.45.0,<1` until the next version is built.
+
 ## 0.1.1 (build 1, republished 2026-11-26)
 
 The 0.1.0 wheel was published in wave 1-2b and not rebuilt afterwards; 0.1.1 is the first wheel built from the full build-1 source.

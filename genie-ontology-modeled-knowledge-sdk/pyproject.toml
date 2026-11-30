@@ -13,8 +13,8 @@ requires-python = ">=3.11"
 dependencies = [
   "pyyaml>=6.0",
   "jsonschema>=4.18",
-  # Floor = first release with every WorkspaceClient method the SDK calls (see ci/README.md).
-  "databricks-sdk>=0.45.0,<1",
+  # Floor = the latest databricks-sdk release when last reviewed (0.171.0, 2026-11-30); see ci/README.md.
+  "databricks-sdk>=0.171.0,<1",
 ]
 
 [project.optional-dependencies]

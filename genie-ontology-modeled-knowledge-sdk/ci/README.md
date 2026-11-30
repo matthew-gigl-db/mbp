@@ -25,7 +25,7 @@ Lint scope is `src/` and `tests/` (see `[tool.ruff] extend-exclude` in `pyprojec
 
 ## databricks-sdk floor
 
-`pyproject.toml` pins `databricks-sdk>=0.45.0,<1`. The floor is the first release that has every `WorkspaceClient` method the SDK calls; `tests/test_sdk_services.py` checks them, and the CI `test` matrix runs it on the floor and the latest release. Keep the floor, the matrix entry and this table in sync.
+`pyproject.toml` pins `databricks-sdk>=0.171.0,<1`. The floor is the latest release at the last review (0.171.0, 2026-11-30), raised from 0.45.0, the first release that has every `WorkspaceClient` method the SDK calls (the table below). `tests/test_sdk_services.py` checks those methods, and the CI `test` matrix runs it on the floor and the latest release. Keep the floor, the matrix entry and this section in sync.
 
 Evidence: each release below was installed and the attributes probed on a `WorkspaceClient` (no network calls). 0.40.0 was the earliest release probed, so "<= 0.40.0" means present in every probed release.
 
