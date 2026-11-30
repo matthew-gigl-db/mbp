@@ -4,6 +4,8 @@ Status: **proposed by session 44 (build-1 wave 1-16), not yet accepted or planne
 
 Requests B9 and B10 change genie-build-waves, not this SDK; they are recorded here so the customer path has one list.
 
+B12-B16 were added by the owner on 2026-11-30 from the independent read-only review of build 1 (`7d3fc3a`..`a8296b8`, findings M1-M3 and L4-L8). M2 (unbounded `%pip install --upgrade databricks-sdk` in notebooks) is the owner's notebook convention and is not a request. The owner agreed with L5: the 99.0% / 97.6% TPC-H figures are an offline rescore of the final eval against the corrected benchmark (the deployed space still has the frozen benchmark, 181/191), and every place that quotes them says so.
+
 | # | Request | Closes | Size |
 |---|---|---|---|
 | B1 | [Release wave: rebuild, republish and smoke-test the wheel and skills](#b1-release-wave) | rows 1, 15 (skill republish) | M |
@@ -17,6 +19,11 @@ Requests B9 and B10 change genie-build-waves, not this SDK; they are recorded he
 | B9 | [genie-build-waves: `deploy_instance.py` docstring](#b9-genie-build-waves-deploy_instancepy-docstring) | row 7 | S |
 | B10 | [genie-build-waves: sessions may delete files in their own `owned_paths`](#b10-genie-build-waves-deletes-inside-owned_paths) | row 13 | S-M |
 | B11 | [UC skills load by id in unattended child sessions](#b11-uc-skills-load-by-id-in-unattended-child-sessions) | O-1 | M |
+| B12 | [Pin the publish-skills action to a reviewed commit](#b12-pin-the-publish-skills-action) | review M1 | S |
+| B13 | [Project-specific bundle names for the TPC-H example](#b13-project-specific-bundle-names-for-the-tpc-h-example) | review M3, row 14 | M |
+| B14 | [Skills and templates carry a published version](#b14-skills-and-templates-carry-a-published-version) | review L6 | S-M |
+| B15 | [Say what "never overwritten" covers](#b15-say-what-never-overwritten-covers) | review L8 | S |
+| B16 | [A release needs one run that checks every wave](#b16-a-release-needs-one-run-that-checks-every-wave) | review L7 | M |
 | F1-F3 | [Fixed during build 1: keep the regression tests](#fixed-during-build-1) | rows 11, 14, 15 | - |
 
 ---
@@ -177,6 +184,76 @@ Requests B9 and B10 change genie-build-waves, not this SDK; they are recorded he
 **Acceptance criteria.**
 - [ ] A child-build session summary names the UC skill id it loaded, not the fallback.
 - [ ] `check_prereqs` reports `action` when the build identity cannot load a skill by id.
+
+## B12. Pin the publish-skills action
+
+**Problem.** `ci/github/workflows/publish-genie-ontology-skills.yml` pins `databricks/unity-gateway/actions/publish-skills@0000000000000000000000000000000000000000` with a TODO. It is dormant while it lives in `ci/github/workflows/`, but once it moves to `.github/workflows/` every push to main fails at the publish step.
+
+**Evidence.** Build-1 review M1 (line 68 of the workflow).
+
+**Change.** Pin a reviewed commit SHA of the action (with the release tag in a comment) in the same change that moves the workflow to `.github/workflows/`; add a CI lint step that fails on an all-zero or missing SHA in any `uses:` line.
+
+**Files.** `ci/github/workflows/publish-genie-ontology-skills.yml`, `ci/README.md`, `tests/` (workflow lint).
+
+**Acceptance criteria.**
+- [ ] Every `uses:` line in `ci/github/workflows/*.yml` has a 40-hex SHA that is not all zeros.
+- [ ] The lint test fails on the current placeholder.
+
+## B13. Project-specific bundle names for the TPC-H example
+
+**Problem.** `examples/tpch/ontology-metric-views/databricks.yml` and `examples/tpch/ontology-genie-agents/databricks.yml` still use the generic names `ontology-metric-views` / `ontology-genie-agents`. F2 (`cc19637`) fixed only newly scaffolded projects, so a project scaffolded from a pre-`cc19637` template still shares TPC-H's bundle state, which is how the row 14 incident happened.
+
+**Evidence.** Build-1 review M3; intervention log row 14.
+
+**Change.** Rename both TPC-H bundles to `tpch-ontology-metric-views` / `tpch-ontology-genie-agents` with a state migration, not a plain rename: the bundle name sets `workspace.root_path`, so a renamed bundle starts with empty state and would create duplicate resources. Use `bundle deployment bind` for the existing job, schema, volume and Genie space (the same unbind/bind pattern as the row 14 recovery), then deploy and check that no resource was created or deleted. Add a test that every bundle in `examples/` has a project-specific name.
+
+**Files.** `examples/tpch/ontology-*/databricks.yml`, `examples/tpch/README.md`, `docs/usage.md`, `tests/`.
+
+**Acceptance criteria.**
+- [ ] After the migration, `bundle summary` for both TPC-H bundles shows the same resource ids as before, and the registration job and the Genie space still answer.
+- [ ] The test fails on a generic bundle name.
+
+## B14. Skills and templates carry a published version
+
+**Problem.** `skills/ontology-tuning/SKILL.md` and `templates/run/*` changed after the 0.1.1 publish (`4e7c635`) without a version bump. Scaffold reads templates from the SDK checkout and the skills are published separately, so a project cannot tell which revision of the skills and run kit it got, and the Unity Catalog skills can be a revision behind the repo.
+
+**Evidence.** Build-1 review L6.
+
+**Change.** Treat `skills/**` and `templates/**` as released content: a change to them bumps the SDK version like `src/` does, `publish_skills` stamps the SDK version into each published skill, and scaffold writes the SDK version into the project's `sdk_config.json`. Builds on B1 (release wave).
+
+**Files.** `src/genie_ontology_modeled_knowledge_sdk/skills_publish.py`, `src/genie_ontology_modeled_knowledge_sdk/scaffold.py`, `notebooks/publish_skills.ipynb`, `ci/` (version-bump check), `tests/`.
+
+**Acceptance criteria.**
+- [ ] CI fails when `skills/**` or `templates/**` changed since the last release tag without a version bump.
+- [ ] A published skill and a scaffolded project both record the SDK version they came from.
+
+## B15. Say what "never overwritten" covers
+
+**Problem.** Two rules use the same words for different things. `skills_publish.py` (line 315) uploads skill files with `overwrite=True`, while the "never overwritten" rule in `setup_project.py` covers local project files only. Neither docstring says which.
+
+**Evidence.** Build-1 review L8.
+
+**Change.** State the scope in both docstrings and in `docs/skills/README.md`: published skill files are always replaced by the current repo version; local project files written by setup are never replaced. Add a test for each behavior.
+
+**Files.** `src/genie_ontology_modeled_knowledge_sdk/skills_publish.py`, `src/genie_ontology_modeled_knowledge_sdk/setup_project.py`, `docs/skills/README.md`, `tests/`.
+
+**Acceptance criteria.**
+- [ ] Both docstrings name what is and is not overwritten.
+- [ ] Tests cover a republish replacing a remote skill file and a second setup run leaving a local file unchanged.
+
+## B16. A release needs one run that checks every wave
+
+**Problem.** The build-1 `BUILD_PASSED` verdict came from a run that checked 2 waves and listed 17 as `disabled` because they passed in earlier runs. The job allows this, but nothing shows that all waves pass together on the final commit.
+
+**Evidence.** Build-1 review L7 (the owner agrees).
+
+**Change.** Before a release, require one verification run on the release commit in which every wave's gate is evaluated: either a full run, or a gate-only re-check of every earlier wave (no sessions) that recomputes each gate against the final tree. The release (B1) is blocked until that run's verdict passes with no `disabled` waves.
+
+**Files.** genie-build-waves (gate-only mode or verdict rule), `docs/distribution/wheel_publish.md`, `docs/plans/` (release checklist).
+
+**Acceptance criteria.**
+- [ ] A release verdict lists every wave with `pass`, none `disabled`, all on the release commit.
+- [ ] A release is refused when the newest verdict has a `disabled` wave.
 
 ## Fixed during build 1
 
