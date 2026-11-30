@@ -6,7 +6,8 @@ All notable changes to the Genie Ontology Modeled Knowledge SDK. The version has
 
 * `databricks-sdk` floor raised to `>=0.171.0,<1` (the latest release on 2026-11-30); the CI floor matrix entry follows.
 * Includes the post-0.1.1 build-1 changes outside `src/`: project-specific bundle names in the templates, the run kit fixes (agents bundle validated from wave 4, the wave 13 owner-acceptance path) and the `ontology-tuning` skill text.
-* Templates, the TPC-H dogfood and `notebooks/publish_skills` pin `sdk_version` `0.1.2`. Deploying the SDK bundle replaces the volume's wheel, so projects pinned to 0.1.1 must re-pin and redeploy ([B2](docs/plans/build-2/REQUESTS.md#b2-keep-older-wheel-versions)).
+* Templates, the TPC-H dogfood and `notebooks/publish_skills` pin `sdk_version` `0.1.2`.
+* Versioned wheel releases (closes build-2 request B2): the new `sdk_release` job copies the deployed wheel to `<sdk_volume_path>/releases/<version>/`, which later deploys keep, and verifies the release copy installs. Templates and TPC-H default `sdk_wheel_subpath` to `releases/${var.sdk_version}`. 0.1.1 was rebuilt from `4e7c635` into `releases/0.1.1`. Projects scaffolded before 0.1.2 set `sdk_wheel_subpath` to `releases/<version>` in their overrides ([wheel_publish.md](docs/distribution/wheel_publish.md#versioned-releases-since-012)). `setup_project.check_prereqs` still looks for the wheel in `.internal/` (unchanged `src/`); it finds the latest version there.
 
 ## 0.1.1 (build 1, republished 2026-11-26)
 

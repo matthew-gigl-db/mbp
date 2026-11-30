@@ -47,8 +47,8 @@ variables:
     # the SDK bundle's volume differs per workspace.
     description: Required. /Volumes path of the SDK bundle's sdk_wheels volume (set it in variable-overrides.json)
   sdk_wheel_subpath:
-    description: Sub-path under sdk_volume_path where the SDK bundle publishes the wheel (confirmed by the SDK publish step)
-    default: .internal
+    description: Sub-path under sdk_volume_path that holds the pinned wheel; releases/<version> is kept for every published version (the SDK sdk_release job)
+    default: releases/${var.sdk_version}
   sdk_wheel:
     description: Full path of the SDK wheel the job environment installs
     default: ${var.sdk_volume_path}/${var.sdk_wheel_subpath}/genie_ontology_modeled_knowledge_sdk-${var.sdk_version}-py3-none-any.whl

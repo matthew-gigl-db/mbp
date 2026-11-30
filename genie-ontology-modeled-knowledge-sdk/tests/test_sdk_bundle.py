@@ -16,7 +16,18 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 HEX_ID = re.compile(r"\b[0-9a-f]{16}\b")
 # Schema and volume files are target-scoped (schema modes differ per target);
 # job files are top-level resources shared by every target.
-TOP_LEVEL_RESOURCE_FILES = ("sdk_smoke.job.yml",)
+TOP_LEVEL_RESOURCE_FILES = ("sdk_smoke.job.yml", "sdk_release.job.yml")
+
+
+def test_release_job_publishes_to_versioned_folder():
+    """sdk_release copies the deployed wheel to releases/<version>/ (kept across deploys), never .internal."""
+    job = yaml.safe_load((RESOURCES / "sdk_release.job.yml").read_text(encoding="utf-8"))["resources"]["jobs"]["sdk_release"]
+    params = {p["name"]: p["default"] for p in job["parameters"]}
+    assert params["sdk_volume_path"] == "${resources.volumes.sdk_wheels.volume_path}"
+    assert params["allow_replace"] == "false"
+    assert job["tasks"][0]["notebook_task"]["notebook_path"] == "../notebooks/sdk_release.ipynb"
+    nb = (ROOT / "notebooks" / "sdk_release.ipynb").read_text(encoding="utf-8")
+    assert "/releases/{version}/{name}" in nb and "a published version is never changed" in nb
 
 
 @pytest.fixture(scope="module")

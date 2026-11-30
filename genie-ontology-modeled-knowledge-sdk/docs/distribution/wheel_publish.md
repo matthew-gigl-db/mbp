@@ -20,13 +20,22 @@ Verified by build-1 session 23b (wave 1-2b) with **Databricks CLI v1.27.0** (`da
 | Version changed by dynamic versioning | No. The file name carries the static `pyproject.toml` version (`0.1.0`); the installed package reports `__version__` `0.1.0`. |
 | Deployed job dependency | `<sdk_volume_path>/.internal/genie_ontology_modeled_knowledge_sdk-0.1.0-py3-none-any.whl` (from `jobs get`) |
 
-**Copy to `releases/<version>/` was not needed.** The CLI upload path is stable, so it is the stable path:
+**`.internal/` keeps only the latest deploy.** Session 23b found the path stable for one version, but a deploy of a new version replaces the folder's contents: the 0.1.0 wheel disappeared when 0.1.1 was deployed, and 0.1.1 when 0.1.2 was deployed. So `.internal/` is not the path projects pin.
+
+## Versioned releases (since 0.1.2)
+
+The `sdk_release` job (`resources/sdk_release.job.yml`, `notebooks/sdk_release.ipynb`) copies the deployed wheel to a folder that later deploys do not touch:
 
 ```
-<sdk_volume_path>/.internal/genie_ontology_modeled_knowledge_sdk-<sdk_version>-py3-none-any.whl
+<sdk_volume_path>/releases/<sdk_version>/genie_ontology_modeled_knowledge_sdk-<sdk_version>-py3-none-any.whl
 ```
 
-The metric-views template already defaults `sdk_wheel_subpath` to `.internal`, so `sdk_wheel` composes to this path with no override.
+* It reads the version from `pyproject.toml` (or the `version` parameter), copies `.internal/<wheel>` to `releases/<version>/`, installs the release copy into a scratch folder and imports it in a fresh interpreter, and fails unless `__version__` matches.
+* A published version is never changed: if `releases/<version>/` already holds a different wheel, the run fails (`allow_replace=true` overrides it on purpose). Rerunning on an identical wheel reports `already published (identical)`.
+* With `version=<older>` and no matching wheel in `.internal/`, it only verifies the existing release copy.
+* The metric-views template and the TPC-H example default `sdk_wheel_subpath` to `releases/${var.sdk_version}`, so `sdk_wheel` composes to the release path with no override. Projects scaffolded before 0.1.2 default to `.internal`; set `sdk_wheel_subpath` to `releases/<version>` in their `variable-overrides.json`.
+
+Checked on 2026-11-30 (dev): `sdk_release` published `releases/0.1.2`; 0.1.1 was rebuilt from commit `4e7c635` (all 11 modules identical to that commit's `src/`) and uploaded to `releases/0.1.1`, and `sdk_release version=0.1.1` verified it. The bakehouse customer-path project's `register_metric_views` job passed on `releases/0.1.1`, then again after re-pinning to `releases/0.1.2`. Both release folders were still present after a further SDK deploy.
 
 Caveats:
 
@@ -41,8 +50,9 @@ Caveats:
 
 ```bash
 databricks bundle summary -t dev                       # volume_path of resources.volumes.sdk_wheels
-databricks fs ls dbfs:<sdk_volume_path> -l             # expect only .internal
-databricks fs ls dbfs:<sdk_volume_path>/.internal -l   # one wheel per published version
+databricks fs ls dbfs:<sdk_volume_path> -l             # expect .internal and releases
+databricks fs ls dbfs:<sdk_volume_path>/.internal -l   # the latest deployed wheel only
+databricks fs ls dbfs:<sdk_volume_path>/releases -l    # one folder per published version
 ```
 
 ## Publishing a new version
@@ -51,7 +61,8 @@ databricks fs ls dbfs:<sdk_volume_path>/.internal -l   # one wheel per published
 2. Add the release to `CHANGELOG.md`.
 3. `databricks bundle validate --strict -t <target>` and `databricks bundle deploy -t <target>` at the SDK root.
 4. `databricks bundle run sdk_smoke -t <target>`: must end SUCCESS and print the new `__version__`.
-5. List `<sdk_volume_path>/.internal/`. Earlier versions are not removed by this check; confirm the new wheel is present.
+5. `databricks bundle run sdk_release -t <target>`: must end SUCCESS with `action` `published` and list the new version under `releases`.
+6. List `<sdk_volume_path>/releases/`: every earlier version is still there.
 
 ## Pinning the SDK in a project
 
@@ -60,7 +71,7 @@ A project bundle (from `templates/ontology-metric-views`) installs the wheel thr
 | Variable | Value |
 |---|---|
 | `sdk_volume_path` | `<sdk_volume_path>` (required, no default) |
-| `sdk_version` | the SDK version to pin, e.g. `0.1.0` (rendered by the scaffold) |
-| `sdk_wheel_subpath` | `.internal` (template default; change only if the upload path changes) |
+| `sdk_version` | the SDK version to pin, e.g. `0.1.2` (rendered by the scaffold) |
+| `sdk_wheel_subpath` | `releases/${var.sdk_version}` (template default since 0.1.2; older projects set `releases/<version>`) |
 
 Consumers need `USE_CATALOG` on `<sdk_catalog>`, `USE_SCHEMA` on the SDK schema and `READ_VOLUME` on `sdk_wheels` (see [README.md](README.md#grants)).

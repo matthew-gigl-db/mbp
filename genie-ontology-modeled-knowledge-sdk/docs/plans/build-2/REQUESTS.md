@@ -9,7 +9,7 @@ B12-B16 were added by the owner on 2026-11-30 from the independent read-only rev
 | # | Request | Closes | Size |
 |---|---|---|---|
 | B1 | [Release wave: rebuild, republish and smoke-test the wheel and skills](#b1-release-wave) | rows 1, 15 (skill republish) | M |
-| B2 | [Keep older wheel versions in the SDK volume](#b2-keep-older-wheel-versions) | row 2 | S |
+| B2 | [Keep older wheel versions in the SDK volume](#b2-keep-older-wheel-versions) (**done in 0.1.2**, see F4; follow-up left) | row 2 | S |
 | B3 | [Git-folder prerequisite for `DIRECTORY` objects](#b3-git-folder-prerequisite-for-directory-objects) | row 4 | S |
 | B4 | [Guided notebook writes every input the run kit reads](#b4-guided-notebook-writes-every-input-the-run-kit-reads) | rows 3, 6, 9; known gaps 1-3 | M |
 | B5 | [`write_vars_file` takes the monitor and skills-schema options](#b5-write_vars_file-takes-the-monitor-and-skills-schema-options) | row 8 | S |
@@ -56,8 +56,10 @@ B12-B16 were added by the owner on 2026-11-30 from the independent read-only rev
 
 **Files.** `databricks.yml`, `resources/*.yml`, `docs/distribution/wheel_publish.md`, `docs/usage.md`.
 
+**Status (2026-11-30, owner).** Done outside a build in 0.1.2 (F4): the `sdk_release` job publishes `releases/<version>/` and the templates pin it. Left for build 2: `setup_project.check_prereqs` (`DEFAULT_WHEEL_SUBPATH = ".internal"`) should look for `releases/<version>/` (a `src/` change, so a new version), and `docs/usage.md` still says projects must re-pin on every release.
+
 **Acceptance criteria.**
-- [ ] After deploying version N+1, a job pinned to version N still installs its wheel.
+- [x] After deploying version N+1, a job pinned to version N still installs its wheel (bakehouse `register_metric_views` on `releases/0.1.1` after 0.1.2 was deployed).
 - [ ] `check_prereqs` passes for both versions.
 
 ## B3. Git-folder prerequisite for `DIRECTORY` objects
@@ -264,3 +266,4 @@ These interventions were fixed in the SDK during the P1-6 run, with a regression
 | F1 | 11 | Run kit waves 2-3 validate only the metric-views bundle (agent files are written in wave 4) | `39020cf` |
 | F2 | 14 | Templates name bundles `{{project_name}}-ontology-*`, so projects never share bundle state | `cc19637` |
 | F3 | 15 | Wave 13 `asymptote` check passes with an owner-committed `docs/tuning/owner_acceptance.md` when tuning is exhausted | `6313597` |
+| F4 | 2 (B2) | `sdk_release` job keeps every version under `releases/<version>/`; templates default `sdk_wheel_subpath` to it; 0.1.1 rebuilt from `4e7c635` | 0.1.2 release commit |

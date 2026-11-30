@@ -238,6 +238,8 @@ def test_sdk_wheel_variables(bundle):
 
     assert str(v["sdk_version"]["default"]) == __version__
     assert "default" not in v["sdk_volume_path"]
+    # Versioned release folder (kept across SDK deploys), not the CLI-managed .internal/.
+    assert v["sdk_wheel_subpath"]["default"] == "releases/${var.sdk_version}"
     assert v["sdk_wheel"]["default"] == (
         "${var.sdk_volume_path}/${var.sdk_wheel_subpath}/"
         "genie_ontology_modeled_knowledge_sdk-${var.sdk_version}-py3-none-any.whl"
