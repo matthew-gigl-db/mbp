@@ -1,0 +1,27 @@
+# Publishes the deployed SDK wheel as a versioned release.
+#
+# `bundle deploy` uploads the wheel to <sdk_wheels volume>/.internal/, a folder the
+# CLI manages and replaces on every deploy, so older versions disappear. This job
+# copies the deployed wheel to <sdk_wheels volume>/releases/<version>/, which later
+# deploys do not touch, and checks that the release copy installs and reports its
+# version. Run it after every SDK deploy that changes the version:
+#   databricks bundle run sdk_release -t <target>
+# Projects pin releases/<version> through sdk_wheel_subpath (template default).
+# Serverless notebook task; same job in every target.
+resources:
+  jobs:
+    sdk_release:
+      name: sdk_release
+      description: Copy the deployed SDK wheel to releases/<version>/ in the sdk_wheels volume and verify the release copy installs
+      max_concurrent_runs: 1
+      parameters:
+        - name: sdk_volume_path
+          default: ${resources.volumes.sdk_wheels.volume_path}
+        - name: version
+          default: ""
+        - name: allow_replace
+          default: "false"
+      tasks:
+        - task_key: sdk_release
+          notebook_task:
+            notebook_path: ../notebooks/sdk_release.ipynb

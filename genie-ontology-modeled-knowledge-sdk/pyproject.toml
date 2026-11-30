@@ -4,18 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "genie-ontology-modeled-knowledge-sdk"
-version = "0.0.1"
+# Single source of the SDK version: __version__ reads it from the installed wheel's
+# metadata (or from this file in a source tree); see CHANGELOG.md.
+version = "0.1.2"
 description = "Automates the standup of modeled knowledge for Genie Ontology: UC sources -> metric views -> UC Pages -> Genie Agents -> tuning plan."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "pyyaml>=6.0",
   "jsonschema>=4.18",
-  "databricks-sdk>=0.40",
+  # Floor = the latest databricks-sdk release when last reviewed (0.171.0, 2026-11-30); see ci/README.md.
+  "databricks-sdk>=0.171.0,<1",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=7.4"]
+dev = ["pytest>=7.4", "ruff>=0.6", "mypy>=1.10", "types-PyYAML"]
+
+# Console scripts (R2 item 2). `python -m genie_ontology_modeled_knowledge_sdk.<module>` keeps working.
+[project.scripts]
+gos-check-config = "genie_ontology_modeled_knowledge_sdk:check_config_main"
+gos-validate-mv = "genie_ontology_modeled_knowledge_sdk.mv_yaml:main"
+gos-build-manifest = "genie_ontology_modeled_knowledge_sdk.manifest:main"
+gos-render-agents = "genie_ontology_modeled_knowledge_sdk.geniespace:main"
+gos-scaffold = "genie_ontology_modeled_knowledge_sdk.scaffold:main"
+gos-resolve-target = "genie_ontology_modeled_knowledge_sdk.targets:main"
+gos-benchmark = "genie_ontology_modeled_knowledge_sdk.benchmark:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -26,3 +40,26 @@ genie_ontology_modeled_knowledge_sdk = ["schemas/*.json"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# Lint scope is the SDK package and its tests. Notebooks, templates, examples and
+# skills are owned by other build sessions and are brought under lint separately
+# (see ci/README.md); the start-session notebook is never edited.
+extend-exclude = [
+  "Genie Code Start Session - DO NOT EDIT.ipynb",
+  "docs",
+  "examples",
+  "notebooks",
+  "skills",
+  "templates",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+strict_optional = true

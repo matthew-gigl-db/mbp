@@ -1,0 +1,28 @@
+# New-schema mode (recommended): the sdk_wheels volume lives in the schema the
+# bundle creates (sdk.schema.yml), referenced through ${resources.schemas.sdk.*}
+# so the schema is created first. Used by targets dev and prod.
+#
+# Grants come from var.sdk_volume_grants: the deploying developer in dev,
+# `account users` in prod, overridable per target.
+targets:
+  dev:
+    resources:
+      volumes:
+        sdk_wheels:
+          catalog_name: ${resources.schemas.sdk.catalog_name}
+          schema_name: ${resources.schemas.sdk.name}
+          name: sdk_wheels
+          volume_type: MANAGED
+          comment: Versioned Genie Ontology Modeled Knowledge SDK wheels
+          grants: ${var.sdk_volume_grants}
+
+  prod:
+    resources:
+      volumes:
+        sdk_wheels:
+          catalog_name: ${resources.schemas.sdk.catalog_name}
+          schema_name: ${resources.schemas.sdk.name}
+          name: sdk_wheels
+          volume_type: MANAGED
+          comment: Versioned Genie Ontology Modeled Knowledge SDK wheels
+          grants: ${var.sdk_volume_grants}

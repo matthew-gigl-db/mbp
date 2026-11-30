@@ -2,7 +2,8 @@
 
 Public API (cross-session contract, see ``docs/plans/INDEX.md``):
 
-* ``scaffold_project(cfg, target_dir, sdk_root, *, force=False) -> ScaffoldReport``
+* ``scaffold_project(cfg, target_dir, sdk_root, *, force=False, branch=None, vendor=False) -> ScaffoldReport``
+* ``vendored_modules(sdk_root) -> tuple[str, ...]`` - import closure vendored with ``vendor=True``
 * ``ScaffoldReport`` - what was written, left unchanged, skipped or overwritten
 * CLI: ``python -m genie_ontology_modeled_knowledge_sdk.scaffold --config sdk_config.json --target <dir>``
 
@@ -12,7 +13,7 @@ What it creates (``docs/plans/INDEX.md`` "Run project layout")::
     ├── sdk_config.json
     ├── PROJECT_MEMORY.md                 # templates/run/PROJECT_MEMORY.md
     ├── ontology-metric-views/            # templates/ontology-metric-views
-    │   └── src/genie_ontology_modeled_knowledge_sdk_vendored/{mv_yaml,manifest,geniespace}.py
+    │   └── src/genie_ontology_modeled_knowledge_sdk_vendored/   # only with vendor=True
     ├── ontology-genie-agents/            # templates/ontology-genie-agents
     └── docs/
         ├── plans/                        # templates/run/{waves.json,INDEX.md,README.md,plans/}
@@ -21,15 +22,32 @@ What it creates (``docs/plans/INDEX.md`` "Run project layout")::
 
 Rules:
 
-* Only the run-kit tokens ``{{project_name}}``, ``{{domain_name}}`` and
-  ``{{bundle_target}}`` are rendered. Every other ``{{...}}`` (Jobs dynamic value
+* Only the run-kit tokens ``{{project_name}}``, ``{{domain_name}}``,
+  ``{{bundle_target}}``, ``{{branch}}`` (the build feature branch; never
+  ``main``/``master``) and ``{{sdk_version}}`` (the SDK version) are rendered. Every other ``{{...}}`` (Jobs dynamic value
   references such as ``{{input.name}}``) and every ``${...}`` stay as they are.
+* ``ontology-metric-views/databricks.yml``: the ``schema_name`` variable default
+  is set to ``sdk_config.target_schema`` (the template's generic ``ontology``
+  default is not kept), so DAB 1 and the resolved target agree from the start.
+* The template's placeholder agent ``agents/ontology_agent.geniespace.json`` is
+  not copied (agent curation writes the real agents); ``agents/.gitkeep`` keeps
+  the folder.
 * Existing files are never overwritten unless ``force=True``. A file whose
   content already matches is left alone (so a second run writes 0 files).
 * ``.databricks/`` (bundle state, ``variable-overrides.json``) and ``.rendered/``
   (rendered agent files) are never read from the templates nor written in the
   project, even with ``force``.
-* The vendored modules are byte-for-byte copies of ``src/genie_ontology_modeled_knowledge_sdk/``.
+* Wheel first: by default (``vendor=False``) nothing is vendored and the
+  template notebooks import the installed SDK wheel (the job environment
+  installs it). The template's ``src/genie_ontology_modeled_knowledge_sdk_vendored/``
+  folder is not copied.
+* ``vendor=True`` (opt-in, for workspaces without package egress) copies the
+  import closure of every SDK module the template notebooks import, byte for
+  byte from ``src/genie_ontology_modeled_knowledge_sdk/``, plus the folder's
+  README and a ``VENDORED_VERSION`` file with the SDK version. The run kit's
+  SDK-wheel ``manual_prereqs`` entry (``P-wheel``) is then dropped from
+  ``docs/plans/waves.json``. ``sdk_config.json`` records the mode as
+  ``sdk_distribution: wheel | vendored``.
 
 Pure Python: no Spark, no Databricks API calls.
 """
@@ -40,27 +58,38 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from genie_ontology_modeled_knowledge_sdk.config import SdkConfig, config_from_dict, load_config
 
 __all__ = [
+    "PLACEHOLDER_FILES",
     "RUN_TOKENS",
-    "VENDORED_MODULES",
+    "VENDORED_DIR",
+    "VENDORED_VERSION_FILE",
     "DOCS_DIRS",
+    "vendored_modules",
     "ScaffoldReport",
+    "render_schema_name",
     "render_tokens",
     "scaffold_project",
     "main",
 ]
 
-RUN_TOKENS = ("project_name", "domain_name", "bundle_target")
+RUN_TOKENS = ("project_name", "domain_name", "bundle_target", "branch", "sdk_version")
+WHEEL_PREREQ_ID = "P-wheel"
+_PROTECTED_BRANCHES = ("main", "master")
 _TOKEN_RE = re.compile(r"\{\{\s*(" + "|".join(RUN_TOKENS) + r")\s*\}\}")
 
-VENDORED_MODULES = ("mv_yaml.py", "manifest.py", "geniespace.py")
 VENDORED_DIR = Path("ontology-metric-views/src/genie_ontology_modeled_knowledge_sdk_vendored")
+VENDORED_VERSION_FILE = "VENDORED_VERSION"
+_PKG = "genie_ontology_modeled_knowledge_sdk"
+# `genie_ontology_modeled_knowledge_sdk.<mod>` in imports, and `from genie_ontology_modeled_knowledge_sdk import a, b`.
+_SDK_DOTTED_RE = re.compile(r"\b" + _PKG + r"\.([A-Za-z_][A-Za-z0-9_]*)")
+_SDK_FROM_RE = re.compile(r"(?m)^\s*from\s+" + _PKG + r"\s+import\s+\(?([A-Za-z0-9_,\s]+)\)?")
 
 DOCS_DIRS = (
     "research",
@@ -86,16 +115,25 @@ _BUNDLES = (
 )
 _RUN_TO_PLANS = ("waves.json", "INDEX.md", "README.md", "plans")
 
+# Template placeholders that are not copied into a project (project-relative paths).
+PLACEHOLDER_FILES = frozenset({Path("ontology-genie-agents/agents/ontology_agent.geniespace.json")})
+_AGENTS_KEEP = Path("ontology-genie-agents/agents/.gitkeep")
+
+_MV_BUNDLE_YML = Path("ontology-metric-views/databricks.yml")
+# The `default:` line inside the `schema_name:` variable block of DAB 1.
+_SCHEMA_DEFAULT_RE = re.compile(r"(?m)^(  schema_name:[ \t]*\n(?:    [^\n]*\n)*?    default:[ \t]*)[^\n]*$")
+_PLAIN_SCALAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 
 @dataclass
 class ScaffoldReport:
     """Outcome of ``scaffold_project``. Paths are POSIX, relative to ``target_dir``."""
 
     target_dir: str
-    written: list[str] = field(default_factory=list)      # created (did not exist)
+    written: list[str] = field(default_factory=list)  # created (did not exist)
     overwritten: list[str] = field(default_factory=list)  # differed, replaced because force=True
-    unchanged: list[str] = field(default_factory=list)    # existed with identical content
-    skipped: list[str] = field(default_factory=list)      # existed with different content, kept
+    unchanged: list[str] = field(default_factory=list)  # existed with identical content
+    skipped: list[str] = field(default_factory=list)  # existed with different content, kept
 
     @property
     def files_written(self) -> int:
@@ -118,6 +156,79 @@ def render_tokens(text: str, values: dict[str, str]) -> str:
     return _TOKEN_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text)
 
 
+def render_schema_name(text: str, schema_name: str) -> str:
+    """Set the ``schema_name`` variable default in the metric-views ``databricks.yml``.
+
+    ``ValueError`` if the variable block or its ``default:`` line is not found.
+    """
+    value = schema_name if _PLAIN_SCALAR_RE.match(schema_name) else json.dumps(schema_name)
+    new, n = _SCHEMA_DEFAULT_RE.subn(lambda m: m.group(1) + value, text, count=1)
+    if n != 1:
+        raise ValueError(f"{_MV_BUNDLE_YML.as_posix()}: no 'schema_name' variable with a 'default:' line")
+    return new
+
+
+def _sdk_module_refs(text: str, pkg: Path) -> set[str]:
+    """SDK module file names (``x.py``) referenced in ``text`` that exist in ``pkg``."""
+    names = set(_SDK_DOTTED_RE.findall(text))
+    for group in _SDK_FROM_RE.findall(text):
+        names.update(n.strip() for n in group.split(",") if n.strip())
+    return {f"{n}.py" for n in names if (pkg / f"{n}.py").is_file()}
+
+
+def _notebook_code(path: Path) -> str:
+    nb = json.loads(path.read_text(encoding="utf-8"))
+    out = []
+    for cell in nb.get("cells", []):
+        if cell.get("cell_type") == "code":
+            src = cell.get("source", "")
+            out.append(src if isinstance(src, str) else "".join(src))
+    return "\n".join(out)
+
+
+def _package_dir(sdk_root: Path) -> Path:
+    """SDK package folder to vendor from: ``<sdk_root>/src/<pkg>`` in an SDK checkout,
+    else the installed package (wheel install, where ``sdk_root`` only provides templates)."""
+    src_pkg = sdk_root / "src" / _PKG
+    if src_pkg.is_dir():
+        return src_pkg
+    return Path(__file__).resolve().parent
+
+
+def vendored_modules(sdk_root: str | Path) -> tuple[str, ...]:
+    """Import closure of the SDK modules the metric-views template notebooks import.
+
+    Parses the template notebooks' code cells for ``genie_ontology_modeled_knowledge_sdk.*``
+    imports, then follows each module's own SDK imports. Sorted file names. Module
+    files come from ``<sdk_root>/src`` when present, else from the installed package.
+    """
+    sdk = Path(sdk_root)
+    pkg = _package_dir(sdk)
+    todo: set[str] = set()
+    for nb in sorted((sdk / "templates" / "ontology-metric-views" / "notebooks").glob("*.ipynb")):
+        todo |= _sdk_module_refs(_notebook_code(nb), pkg)
+    seen: set[str] = set()
+    while todo:
+        mod = todo.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        todo |= _sdk_module_refs((pkg / mod).read_text(encoding="utf-8"), pkg) - seen
+    return tuple(sorted(seen))
+
+
+def _sdk_version(sdk_root: Path) -> str:
+    """``[project] version`` from the SDK's pyproject.toml, else the installed ``__version__``."""
+    pyproject = sdk_root / "pyproject.toml"
+    if pyproject.is_file():
+        m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1)
+    from genie_ontology_modeled_knowledge_sdk import __version__
+
+    return __version__
+
+
 def _render_bytes(data: bytes, values: dict[str, str]) -> bytes:
     try:
         text = data.decode("utf-8")
@@ -136,15 +247,46 @@ def _iter_files(root: Path) -> Iterator[Path]:
             yield p
 
 
+def _drop_wheel_prereq(data: bytes) -> bytes:
+    """Remove the SDK-wheel ``manual_prereqs`` entry from a rendered run-kit manifest (vendor mode)."""
+    m = json.loads(data.decode("utf-8"))
+    for wave in m.get("waves") or []:
+        prereqs = wave.get("manual_prereqs")
+        if not prereqs:
+            continue
+        kept = [p for p in prereqs if not (isinstance(p, dict) and p.get("session_id") == WHEEL_PREREQ_ID)]
+        if kept:
+            wave["manual_prereqs"] = kept
+        else:
+            del wave["manual_prereqs"]
+    return (json.dumps(m, indent=2) + "\n").encode("utf-8")
+
+
 def _is_protected(rel: Path) -> bool:
     return any(part in PROTECTED_DIRS for part in rel.parts)
 
 
-def _plan(sdk_root: Path, cfg: SdkConfig, values: dict[str, str]) -> list[tuple[Path, bytes]]:
+def skills_memory_section(skills: dict[str, Any]) -> str:
+    """``PROJECT_MEMORY.md`` section recording where the SDK skills are published (build-1 R1)."""
+    catalog, schema = skills["catalog"], skills["schema"]
+    lines = [
+        "## SDK skills",
+        "",
+        f"Published in Unity Catalog schema `{catalog}.{schema}` (recorded by scaffold_project from "
+        "`sdk_config.json` `skills`). Load each skill by its Unity Catalog id; if it is not in the "
+        "session's skill list, read `skills/<folder>/SKILL.md` from the SDK checkout instead "
+        "(workspace-folder fallback).",
+        "",
+    ]
+    lines += [f"* `{catalog}.{schema}.{i}`" for i in skills.get("ids") or []]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _plan(sdk_root: Path, cfg: SdkConfig, values: dict[str, str], vendor: bool = False) -> list[tuple[Path, bytes]]:
     """Return ``(relative destination, content)`` for every file to scaffold."""
     templates = sdk_root / "templates"
-    pkg = sdk_root / "src" / "genie_ontology_modeled_knowledge_sdk"
-    missing = [str(p) for p in (templates / "run", pkg) if not p.is_dir()]
+    pkg = _package_dir(sdk_root)
+    missing = [str(p) for p in (templates / "run",) if not p.is_dir()]
     missing += [str(templates / s) for s, _ in _BUNDLES if not (templates / s).is_dir()]
     if missing:
         raise FileNotFoundError(f"sdk_root '{sdk_root}' is missing: {', '.join(missing)}")
@@ -154,7 +296,17 @@ def _plan(sdk_root: Path, cfg: SdkConfig, values: dict[str, str]) -> list[tuple[
     for src_name, dst_name in _BUNDLES:
         src = templates / src_name
         for f in _iter_files(src):
-            out.append((Path(dst_name) / f.relative_to(src), _render_bytes(f.read_bytes(), values)))
+            rel = Path(dst_name) / f.relative_to(src)
+            if rel in PLACEHOLDER_FILES:
+                continue
+            if not vendor and VENDORED_DIR in rel.parents:
+                continue  # wheel-first: no vendored folder at all
+            content = _render_bytes(f.read_bytes(), values)
+            if rel == _MV_BUNDLE_YML:
+                content = render_schema_name(content.decode("utf-8"), cfg.target_schema).encode("utf-8")
+            out.append((rel, content))
+    if not any(rel == _AGENTS_KEEP for rel, _ in out):
+        out.append((_AGENTS_KEEP, b""))
 
     run = templates / "run"
     for name in _RUN_TO_PLANS:
@@ -163,19 +315,24 @@ def _plan(sdk_root: Path, cfg: SdkConfig, values: dict[str, str]) -> list[tuple[
             for f in _iter_files(p):
                 out.append((Path("docs/plans") / f.relative_to(run), _render_bytes(f.read_bytes(), values)))
         elif p.is_file():
-            out.append((Path("docs/plans") / name, _render_bytes(p.read_bytes(), values)))
+            content = _render_bytes(p.read_bytes(), values)
+            if vendor and name == "waves.json":
+                content = _drop_wheel_prereq(content)
+            out.append((Path("docs/plans") / name, content))
         else:
             raise FileNotFoundError(f"run kit file missing: {p}")
     memory = run / "PROJECT_MEMORY.md"
     if not memory.is_file():
         raise FileNotFoundError(f"run kit file missing: {memory}")
-    out.append((Path("PROJECT_MEMORY.md"), _render_bytes(memory.read_bytes(), values)))
+    memory_bytes = _render_bytes(memory.read_bytes(), values)
+    if cfg.skills:
+        memory_bytes = memory_bytes.rstrip(b"\n") + b"\n\n" + skills_memory_section(cfg.skills).encode("utf-8")
+    out.append((Path("PROJECT_MEMORY.md"), memory_bytes))
 
-    for module in VENDORED_MODULES:
-        src = pkg / module
-        if not src.is_file():
-            raise FileNotFoundError(f"SDK module missing: {src}")
-        out.append((VENDORED_DIR / module, src.read_bytes()))  # verbatim, not rendered
+    if vendor:
+        for module in vendored_modules(sdk_root):
+            out.append((VENDORED_DIR / module, (pkg / module).read_bytes()))  # verbatim, not rendered
+        out.append((VENDORED_DIR / VENDORED_VERSION_FILE, (_sdk_version(sdk_root) + "\n").encode("utf-8")))
 
     config_text = json.dumps(cfg.to_dict(), indent=2) + "\n"
     out.append((Path("sdk_config.json"), config_text.encode("utf-8")))
@@ -200,25 +357,38 @@ def scaffold_project(
     force: bool = False,
     project_name: str | None = None,
     bundle_target: str = "dev",
+    branch: str | None = None,
+    vendor: bool = False,
 ) -> ScaffoldReport:
     """Create (or complete) a run project in ``target_dir`` from ``sdk_root``.
 
     ``cfg`` is validated first (``ValueError`` if invalid). ``project_name``
     defaults to the name of ``target_dir``; ``bundle_target`` to ``dev``.
     Existing files are kept unless ``force``; ``.databricks/`` and ``.rendered/``
-    are never touched.
+    are never touched. ``vendor=True`` copies the SDK modules the notebooks
+    import (opt-in; the default installs the SDK wheel instead). ``branch`` is
+    the build feature branch written to the run kit's top-level ``branch``
+    (default ``genie-build-<project_name>``; ``main``/``master`` raise
+    ``ValueError``).
     """
     c = cfg if isinstance(cfg, SdkConfig) else config_from_dict(cfg)
+    c = replace(c, sdk_distribution="vendored" if vendor else "wheel")
     target = Path(target_dir)
     sdk = Path(sdk_root)
+    name = project_name or target.resolve().name
+    branch_name = (branch or f"genie-build-{name}").strip()
+    if not branch_name or branch_name in _PROTECTED_BRANCHES:
+        raise ValueError(f"branch must be a feature branch, not {branch_name!r}")
     values = {
-        "project_name": project_name or target.resolve().name,
+        "project_name": name,
         "domain_name": c.domain_name,
         "bundle_target": bundle_target,
+        "branch": branch_name,
+        "sdk_version": _sdk_version(sdk),
     }
     report = ScaffoldReport(target_dir=str(target))
 
-    for rel, content in _plan(sdk, c, values):
+    for rel, content in _plan(sdk, c, values, vendor=vendor):
         if _is_protected(rel):  # defensive: the plan never yields these
             continue
         dst = target / rel
@@ -241,6 +411,7 @@ def scaffold_project(
 
 def _default_sdk_root() -> Path:
     # src/genie_ontology_modeled_knowledge_sdk/scaffold.py -> SDK root is two levels above the package.
+    # Installed from the wheel, there is no checkout: pass --sdk-root (templates live there).
     return Path(__file__).resolve().parents[2]
 
 
@@ -254,7 +425,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sdk-root", default=None, help="SDK root (default: this package's repo)")
     parser.add_argument("--project-name", default=None)
     parser.add_argument("--bundle-target", default="dev")
+    parser.add_argument("--branch", default=None, help="build feature branch (default genie-build-<project>)")
     parser.add_argument("--force", action="store_true", help="overwrite files that differ")
+    parser.add_argument(
+        "--vendor",
+        action="store_true",
+        help="copy the SDK modules the notebooks import into the project (opt-in; default installs the wheel)",
+    )
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
@@ -265,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             project_name=args.project_name,
             bundle_target=args.bundle_target,
+            branch=args.branch,
+            vendor=args.vendor,
         )
     except (ValueError, FileNotFoundError) as e:
         print(f"scaffold: {e}", file=sys.stderr)

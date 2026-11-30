@@ -19,7 +19,9 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "ontology-metric-
 SCHEMA_RESOURCE = TEMPLATE / "resources" / "ontology_schema.yml"
 SCHEMA_REF = "${resources.schemas.ontology_schema.name}"
 CATALOG_REF = "${resources.schemas.ontology_schema.catalog_name}"
-REQUIRED_VARS = {"catalog", "source_catalog", "source_schema", "warehouse_id"}
+REQUIRED_VARS = {"catalog", "source_catalog", "source_schema", "sdk_volume_path"}
+DEV_PLACEHOLDER_VARS = {"catalog", "source_catalog", "source_schema", "sdk_volume_path", "schema_grants"}
+SDK_VARS = {"sdk_version", "sdk_wheel_subpath", "sdk_wheel"}
 TASK_KEYS = ["generate_manifest", "register_each_mv", "smoke_test", "cardinality_test"]
 
 
@@ -82,10 +84,16 @@ def _tasks(job: dict) -> dict:
 
 # ------------------------------------------------------------------ layout
 
+
 def test_template_files_exist():
     for rel in [
-        "databricks.yml", "resources/ontology_schema.yml", "resources/register_metric_views.job.yml",
-        "README.md", ".gitignore", "metric_views/.gitkeep", "tests/README.md",
+        "databricks.yml",
+        "resources/ontology_schema.yml",
+        "resources/register_metric_views.job.yml",
+        "README.md",
+        ".gitignore",
+        "metric_views/.gitkeep",
+        "tests/README.md",
         "src/genie_ontology_modeled_knowledge_sdk_vendored/README.md",
     ]:
         assert (TEMPLATE / rel).is_file(), rel
@@ -103,19 +111,55 @@ def test_vendored_folder_has_only_readme():
 
 # ------------------------------------------------------- bundle and targets
 
+
 def test_bundle_includes_resources(bundle):
-    assert bundle["bundle"]["name"] == "ontology-metric-views"
+    # Rendered per project by the scaffold (test_scaffold.test_bundle_names_are_project_specific).
+    assert bundle["bundle"]["name"] == "{{project_name}}-ontology-metric-views"
     assert bundle["include"] == ["resources/*.yml"]
 
 
 def test_variables(bundle):
     variables = bundle["variables"]
-    assert set(variables) == REQUIRED_VARS | {"schema_name", "consumer_group"}
+    assert set(variables) == REQUIRED_VARS | SDK_VARS | {"schema_name", "warehouse_id", "schema_grants"}
     for name in REQUIRED_VARS:
         assert "default" not in variables[name], f"{name} must be required (no default)"
         assert variables[name].get("description")
     assert variables["schema_name"]["default"] == "ontology"
-    assert variables["consumer_group"]["default"] == "account users"
+
+
+def test_schema_grants_default_per_target(bundle):
+    # Owner decision 2026-11-26: the developer in dev, `account users` elsewhere, overridable per target.
+    sg = bundle["variables"]["schema_grants"]
+    assert sg["type"] == "complex"
+    assert sg["default"] == [{"principal": "account users", "privileges": ["USE_SCHEMA", "SELECT"]}]
+    assert bundle["targets"]["dev"]["variables"]["schema_grants"] == [
+        {"principal": "${workspace.current_user.userName}", "privileges": ["USE_SCHEMA", "SELECT"]}
+    ]
+    assert "schema_grants" not in (bundle["targets"]["prd"].get("variables") or {})
+    assert "consumer_group" not in bundle["variables"]
+
+
+def test_warehouse_id_is_optional(bundle):
+    wh = bundle["variables"]["warehouse_id"]
+    assert wh["default"] == ""
+    assert "optional" in wh["description"].lower()
+    for target in bundle["targets"].values():
+        assert "warehouse_id" not in (target.get("variables") or {})
+
+
+def test_readme_documents_required_group_and_resolved_target():
+    readme = (TEMPLATE / "README.md").read_text()
+    assert "schema_grants" in readme and "account users" in readme
+    assert "resolved_target.json" in readme
+    assert "genie_ontology_modeled_knowledge_sdk.targets resolve" in readme
+
+
+def test_register_notebook_exits_with_resolved_target():
+    nb = json.loads((TEMPLATE / "notebooks" / "register_single_mv.ipynb").read_text())
+    last = "".join(nb["cells"][-1]["source"])
+    assert "dbutils.notebook.exit(json.dumps(summary))" in last
+    assert '"catalog": args["target_catalog"]' in last
+    assert '"schema": args["target_schema"]' in last
 
 
 def test_targets(bundle):
@@ -123,10 +167,9 @@ def test_targets(bundle):
     assert set(targets) == {"dev", "prd"}
     dev, prd = targets["dev"], targets["prd"]
     assert dev["mode"] == "development" and dev["default"] is True
-    assert set(dev["variables"]) == REQUIRED_VARS
+    assert set(dev["variables"]) == DEV_PLACEHOLDER_VARS
     assert dev["variables"]["source_catalog"] == "samples"
     assert dev["variables"]["source_schema"] == "tpch"
-    assert dev["variables"]["warehouse_id"].startswith("<")  # obvious placeholder
     assert prd["mode"] == "production"
     assert prd["workspace"]["root_path"] == "/Workspace/.bundle/${bundle.name}/${bundle.target}"
 
@@ -141,14 +184,12 @@ def test_every_var_reference_is_declared(bundle):
 
 # ---------------------------------------------------------------- resources
 
+
 def test_schema_resource(resources):
     schema = resources["schemas"]["ontology_schema"]
     assert schema["catalog_name"] == "${var.catalog}"
     assert schema["name"] == "${var.schema_name}"
-    grants = schema["grants"]
-    assert len(grants) == 1
-    assert grants[0]["principal"] == "${var.consumer_group}"
-    assert set(grants[0]["privileges"]) == {"USE_SCHEMA", "SELECT"}
+    assert schema["grants"] == "${var.schema_grants}"
 
 
 def test_job_has_four_tasks(job):
@@ -183,7 +224,7 @@ def test_tests_use_schema_resource(job):
 
 
 def test_all_tasks_serverless(job):
-    compute_keys = {"job_cluster_key", "new_cluster", "existing_cluster_id", "environment_key"}
+    compute_keys = {"job_cluster_key", "new_cluster", "existing_cluster_id"}
     assert "job_clusters" not in job
     for t in job["tasks"]:
         for task in (t, t.get("for_each_task", {}).get("task", {})):
@@ -191,10 +232,32 @@ def test_all_tasks_serverless(job):
             assert "sql_task" not in task or "warehouse_id" in task["sql_task"]
 
 
+def test_sdk_wheel_variables(bundle):
+    v = bundle["variables"]
+    from genie_ontology_modeled_knowledge_sdk import __version__
+
+    assert str(v["sdk_version"]["default"]) == __version__
+    assert "default" not in v["sdk_volume_path"]
+    # Versioned release folder (kept across SDK deploys), not the CLI-managed .internal/.
+    assert v["sdk_wheel_subpath"]["default"] == "releases/${var.sdk_version}"
+    assert v["sdk_wheel"]["default"] == (
+        "${var.sdk_volume_path}/${var.sdk_wheel_subpath}/"
+        "genie_ontology_modeled_knowledge_sdk-${var.sdk_version}-py3-none-any.whl"
+    )
+
+
+def test_job_environment_installs_wheel(job):
+    envs = {e["environment_key"]: e for e in job["environments"]}
+    assert envs["sdk"]["spec"]["dependencies"] == ["${var.sdk_wheel}"]
+    for t in job["tasks"]:
+        task = t.get("for_each_task", {}).get("task") or t
+        assert task.get("environment_key") == "sdk", task["task_key"]
+    text = (TEMPLATE / "resources" / "register_metric_views.job.yml").read_text()
+    assert "#     - whl: ${var.sdk_wheel}" in text  # classic-compute alternative documented
+
+
 def test_notebook_paths_exist_with_extension(resources):
-    paths = [
-        (key_path, v) for key_path, k, v in _walk(resources) if k == "notebook_path"
-    ]
+    paths = [(key_path, v) for key_path, k, v in _walk(resources) if k == "notebook_path"]
     assert len(paths) == 4
     for key_path, rel in paths:
         assert rel.endswith(".ipynb"), f"{key_path}: {rel} must include the .ipynb extension"
@@ -204,6 +267,7 @@ def test_notebook_paths_exist_with_extension(resources):
 
 
 # ------------------------------------------------------- conventions / hygiene
+
 
 def test_no_raw_schema_var_outside_schema_resource():
     files = [f for f in _yaml_files() if f != SCHEMA_RESOURCE] + _notebooks()
@@ -225,6 +289,7 @@ def test_no_hosts_or_user_names(bundle, resources):
 
 
 # ------------------------------------------------------------------ notebooks
+
 
 @pytest.mark.parametrize("name", ["generate_manifest", "register_single_mv", "smoke_test", "cardinality_test"])
 def test_notebook_structure(name):
@@ -257,7 +322,10 @@ def test_vendored_loader_imports_sdk(tmp_path):
     import shutil
     import sys
 
-    src_pkg = Path(__file__).resolve().parents[1] / "src" / "genie_ontology_modeled_knowledge_sdk"
+    import genie_ontology_modeled_knowledge_sdk as _sdk_pkg
+
+    # The package under test: <sdk>/src/... in a source tree, site-packages for the installed wheel.
+    src_pkg = Path(_sdk_pkg.__file__).resolve().parent
     vendored = tmp_path / "src" / "genie_ontology_modeled_knowledge_sdk_vendored"
     vendored.mkdir(parents=True)
     for mod in ("mv_yaml.py", "manifest.py"):
@@ -268,7 +336,9 @@ def test_vendored_loader_imports_sdk(tmp_path):
     code = _src(loader).replace('load_sdk(args["bundle_root"])', "load_sdk(BUNDLE_ROOT)")
 
     def is_sdk(name: str) -> bool:
-        return name == "genie_ontology_modeled_knowledge_sdk" or name.startswith("genie_ontology_modeled_knowledge_sdk.")
+        return name == "genie_ontology_modeled_knowledge_sdk" or name.startswith(
+            "genie_ontology_modeled_knowledge_sdk."
+        )
 
     saved = {k: v for k, v in sys.modules.items() if is_sdk(k)}
     for k in saved:

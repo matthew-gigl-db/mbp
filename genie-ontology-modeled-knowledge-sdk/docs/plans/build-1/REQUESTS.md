@@ -13,6 +13,7 @@ When build-1 is planned, each request becomes one or more plan files under `docs
 | R5 | [Add CI](#r5-add-ci) | G4 | S-M |
 | R6 | [One guided setup notebook](#r6-one-guided-setup-notebook) | G8, customer path | M |
 | R7 | [Raise the databricks-sdk floor](#r7-raise-the-databricks-sdk-floor) | G3 | S |
+| R7a | [SDK wheel distribution (bundle artifacts, UC volume, opt-in vendoring)](#r7a-sdk-wheel-distribution) | G1, G2, G7 (with R2) | M |
 | R8 | [Reconcile overlapping skills](#r8-reconcile-overlapping-skills) | skill overlap | S |
 | R9 | [Prove the customer path on a second domain](#r9-prove-the-customer-path-on-a-second-domain) | run kit never dogfooded | L |
 
@@ -49,6 +50,8 @@ When build-1 is planned, each request becomes one or more plan files under `docs
 
 ## R2. Ship a wheel instead of vendored modules
 
+> **Scope note (owner, 2026-11-25):** distribution is now specified by [R7a](#r7a-sdk-wheel-distribution): ship both, wheel by default, vendoring opt-in. R7a carries R2 items 1 and 3-6 in more detail (bundle `artifacts`, UC volume, version pin, vendoring flag, notebooks, CI against the installed wheel). R2 keeps item 2 (entry points) and its acceptance criteria; both are built by build-1 session 23.
+
 **Problem.** The SDK has no release artifact (G1). The library reaches projects as byte-for-byte copies in `ontology-metric-views/src/genie_ontology_modeled_knowledge_sdk_vendored/` with no version stamp (G2), so fixes never reach existing projects and copies drift silently. The init notebook imports the SDK by inserting `<sdk>/src` into `sys.path`, found through an internal `dbutils` context API (G7).
 
 **Change.**
@@ -81,6 +84,7 @@ When build-1 is planned, each request becomes one or more plan files under `docs
 1. **Branch.** New run-kit token `{{branch}}` rendered by `scaffold_project` into a top-level `"branch"` (setup otherwise empties the build job's branch default and the first wave's sync fails).
 2. **Approvals.** For each deploying session, explicit `authorizations` that name the exact bundle and target: 06 `bundle.deploy` + `jobs.run_now` (metric-views bundle, registration job); 09 `bundle.deploy` (agents bundle); 10 `bundle.deploy` for both bundles + `jobs.run_now`. Add an `authorization_policy` that lets an external monitor grant only `jobs.run_now` and `bundle.deploy` on `owned_assets`, and give each deploying session `owned_assets` text matching its approvals.
 3. **UC Pages prerequisite.** Add a `manual_prereqs` entry before the Pages wave: a Discover domain for the project exists (owner provides its id in `sdk_config.json`, new optional `pages_domain_id`) or the owner approves creating one. Without it the session runs the dry run only, writes the results, and ends `pass` with "publishing deferred" so the build continues.
+   * **Development domain (owner decision, 2026-11-25).** The development metastore is at its domain limit, so build 1 develops and dogfoods Pages in an existing domain the owner controls, chosen in [the dev Pages domain session summary](../../sessions/2026-11-25_build-1-dev-pages-domain.md). Its id goes only in a gitignored or session-summary location, never in committed SDK files. Pages are written as `DRAFT` only, and every created page id is recorded in the project's `docs/pages/pages_registration.md`, so the pages can be removed later.
 4. **Soft tuning gate.** The wave 6 gate requires the benchmark results to exist with a final run after the build started, and records accuracy; below 70% becomes a tuning backlog entry, not a failed build (build-0's decision).
 5. **Skills.** Session scopes and plans load skills by the ids from R1 (fallback: workspace folder).
 6. **Agents schema.** The agents session reads the resolved metric view schema produced by R4 instead of a hand-written value.
@@ -179,6 +183,49 @@ When build-1 is planned, each request becomes one or more plan files under `docs
 
 ---
 
+## R7a. SDK wheel distribution
+
+**Decision (owner, 2026-11-25): ship both.** The wheel is the default way projects get the SDK; vendoring stays as an opt-in for customers with no package egress or locked-down workspaces.
+
+**Decision (owner, 2026-11-25): one SDK schema, set up as a bundle.** SDK setup asks which catalog and schema the customer wants for the SDK, recommending a **new** schema, and deploys the SDK as a bundle with a **schema resource**. That one schema holds the published skills (R1), the `sdk_wheels` volume and, during SDK builds, `scratch_*` pattern-check views. Choosing an existing schema is supported as the alternative mode (no schema resource).
+
+**Current state (verified 2026-11-25 on the build-1 branch).**
+* `pyproject.toml`: setuptools build backend, `src/` layout, package `genie_ontology_modeled_knowledge_sdk`, `schemas/*.json` as package data, `version = "0.0.1"`, `databricks-sdk>=0.40`. There is **no** bundle at the SDK root (only `templates/*`, `examples/tpch/*` and the historical `examples/dab*` bundles).
+* `scaffold.VENDORED_MODULES = ("mv_yaml.py", "manifest.py", "geniespace.py")`, copied verbatim to `ontology-metric-views/src/genie_ontology_modeled_knowledge_sdk_vendored/`. The template notebooks import `mv_yaml` and `manifest` (`manifest` imports `mv_yaml`); nothing else today. Build-1 adds modules the notebooks may need (for example `targets`), so the vendored set must follow the notebooks' import closure instead of a fixed list.
+* The template notebooks' "Load the vendored SDK library" cell (`load_sdk()`) registers the vendored folder as the `genie_ontology_modeled_knowledge_sdk` package when `mv_yaml.py` is present and otherwise imports an installed package.
+* The metric-views template job has no `environments` or `libraries`: its serverless notebook tasks use the notebook environment.
+* `notebooks/init_ontology_project` inserts `<sdk>/src` into `sys.path`.
+* `tests/test_scaffold.py::test_vendored_files_identical` and `tests/test_template_mv_bundle.py` (`test_vendored_folder_has_only_readme`, `test_vendored_loader_imports_sdk`) assert the vendored copies and the loader cell.
+
+**Platform facts checked (docs, 2026-11-25).** A bundle `artifacts.<name>` with `type: whl`, `path` and `build` builds the wheel on `bundle deploy`; when `workspace.artifact_path` is a Unity Catalog volume path, the CLI uploads the artifacts the bundle references to that volume (`artifact_path` does not support DBFS). Serverless notebook tasks default to the notebook environment and can be overridden by a job-level environment (`environments[].spec.dependencies` with a `/Volumes/<catalog>/<schema>/<volume>/<file>.whl` path, task `environment_key`); classic compute uses task `libraries: [{whl: ...}]`. Wheels must be pure Python (`py3-none-any`) because serverless may run on aarch64 or x86_64. **Not yet verified (session 23b):** the exact sub-path the CLI uploads to under `artifact_path`, whether an artifact that no resource references is uploaded at all, and whether `dynamic_version` (which would change the version string) is on by default in the CLI in use.
+
+**Change.**
+0. **SDK bundle and setup.** New `databricks.yml` at the SDK root with variables `sdk_catalog`, `sdk_schema` (default `ontology_sdk`), `sdk_consumer_group`, `warehouse_id`; a `schemas.sdk` resource and a `volumes.sdk_wheels` resource in it (resource definitions reference `${resources.schemas.sdk.*}`), with `USE_SCHEMA` and `READ_VOLUME` granted to `sdk_consumer_group`; an existing-schema mode without the schema resource. A setup notebook (`notebooks/setup_sdk`, R6) asks for the catalog and schema (new schema recommended), checks permissions, writes the gitignored overrides and prints the deploy command. Deploying schema and volume first (before any artifact) also avoids `artifact_path` pointing at a volume that does not exist yet.
+1. **SDK bundle `artifacts` block.** In the same `databricks.yml`: `artifacts.sdk_wheel: {type: whl, path: ., build: <build command>}` (session 23 picks the build command that works where deploys run, for example `python -m build --wheel` or `uv build --wheel`; keep the version static, no dynamic versioning). A small serverless `sdk_smoke` job references the wheel through a job environment and prints `genie_ontology_modeled_knowledge_sdk.__version__`, so the artifact is referenced, uploaded and proven installable. `sync` is limited to what the smoke job needs, so a deploy does not upload `examples/` or `templates/`. Bundles in subfolders keep resolving their own `databricks.yml`.
+2. **Publish to the SDK volume.** `workspace.artifact_path` per target = the `/Volumes/...` path of the bundle's own `sdk_wheels` volume (a resource reference if the CLI accepts it there, else composed per target from the variables). Every project on that workspace reads the same versioned wheel. If the CLI's upload path is not stable (hash or timestamp in it), the publish step also copies the wheel to `<volume>/releases/<version>/genie_ontology_modeled_knowledge_sdk-<version>-py3-none-any.whl`, and that stable path is the contract. Access: the deployer owns the schema and volume; the bundle grants `READ_VOLUME` to `sdk_consumer_group` (project job run-as principals and the genie-build-waves run-as user must be in it, or be the owner). A CI publishing service principal needs `WRITE VOLUME` (owner grant, P1-7).
+3. **Install the wheel in project bundles.** The metric-views template gets `sdk_version` (pinned, default = the SDK version the template was scaffolded from) and `sdk_wheel` (default built from `sdk_volume_path` and `sdk_version`) variables, a job-level environment with `dependencies: [${var.sdk_wheel}]` and `environment_key` on every notebook task; a commented `libraries: [{whl: ${var.sdk_wheel}}]` alternative for classic compute.
+4. **Vendoring is opt-in.** `scaffold_project(..., vendor=False)` plus `--vendor` on `gos-scaffold` and a `vendor` widget in the guided notebook. Off: no vendored files, templates use the installed package. On: today's behavior, copying the import closure of every SDK module the template notebooks import, plus a `VENDORED_VERSION` file. `load_sdk()` stays as is (vendored first, installed fallback).
+5. **Versioning.** Semantic versioning from `pyproject.toml`, `0.1.0` for build 1; `CHANGELOG.md`; `__version__` from `importlib.metadata` with a source-tree fallback. A test fails when `pyproject.toml`, `__version__`, the built wheel's metadata and the templates' default `sdk_version` disagree.
+6. **Notebooks.** Install cells follow the repo convention: `%pip install --upgrade databricks-sdk <wheel path or pinned version>` then `dbutils.library.restartPython()` (the function, not the magic). `init_ontology_project` uses the installed wheel when present and the SDK `src/` path only when run from an SDK checkout for development (no `sys.path` edit otherwise).
+7. **CI (R5) and the floor (R7).** CI builds the wheel, installs it into a clean virtual environment and runs the test suite against the installed package (not `src/`, for example by running pytest from a directory without `src` on the path and asserting `genie_ontology_modeled_knowledge_sdk.__file__` is under `site-packages`), for both the `databricks-sdk` floor and the latest release.
+8. **Docs.** A "Getting the SDK" section in `README.md` and `docs/usage.md`: wheel (default), vendored (opt-in, when and how), editable install for SDK development (`pip install -e .`).
+
+**Files.** `databricks.yml` (new, SDK root), `resources/sdk.schema.yml`, `resources/sdk_smoke.job.yml`, `notebooks/setup_sdk.ipynb` and `notebooks/sdk_smoke.ipynb` (new), `pyproject.toml`, `CHANGELOG.md`, `src/genie_ontology_modeled_knowledge_sdk/__init__.py`, `scaffold.py`, `templates/ontology-metric-views/` (variables, environment, notebooks' install cell, README), `notebooks/init_ontology_project`, `ci/github/workflows/genie-ontology-modeled-knowledge-sdk-ci.yml`, `tests/test_version.py`, `tests/test_sdk_bundle.py`, `tests/test_scaffold.py`, `tests/test_template_mv_bundle.py`, `README.md`, `docs/usage.md`, `docs/distribution/` (new), `examples/tpch/ontology-metric-views/`.
+
+**Acceptance criteria.**
+- [ ] `bundle validate --strict` passes for the SDK bundle and both templates.
+- [ ] `bundle deploy -t dev` of the SDK bundle builds and uploads exactly one wheel whose version matches `pyproject.toml`, and the `sdk_smoke` job prints that version.
+- [ ] A project scaffolded with `vendor=False` has no vendored files, and its registration, smoke and cardinality notebooks import the installed wheel.
+- [ ] A project scaffolded with `vendor=True` still passes today's vendored-copy tests (copies identical to `src/`, loader cell imports them).
+- [ ] The TPC-H example moves to the wheel, and its metric views re-register with identical DDL (compared before any other metric view change).
+- [ ] The test suite passes against the installed wheel in CI, on the floor and the latest `databricks-sdk`.
+
+**Dependencies.** R5 (CI), R7 (dependency floor). Touches R3 (run kit renders `sdk_version` and the wheel prerequisite) and R9 (the second-domain dogfood uses the wheel with `vendor=False`); placed before both. Overlaps R2 (see the scope note there).
+
+**Owner prerequisites.** Answer the SDK setup questions (catalog, schema with a new one recommended, consumer group, warehouse) in the SDK bundle's gitignored overrides; the bundle deploy creates the schema and volume. Later, the CI publishing service principal's `WRITE VOLUME` grant. Nothing is deployed without the owner's approval of the build (the deploying session is a single-session wave with explicit authorizations).
+
+---
+
 ## R8. Reconcile overlapping skills
 
 **Problem.** `ontology-mv-synthesis` overlaps the platform `metric-views` skill and an existing workspace metric-view generation skill; an agent may load several with conflicting rules. The same risk applies to `ontology-*` skills that wrap platform skills (for example Discover pages).
@@ -217,7 +264,7 @@ When build-1 is planned, each request becomes one or more plan files under `docs
 - [ ] Zero hand edits to generated plans or the manifest.
 - [ ] The intervention log is empty or every entry has a merged fix or a documented prerequisite.
 
-**Dependencies.** R1-R7 (R8 recommended).
+**Dependencies.** R1-R7 and R7a (R8 recommended). The customer path installs the SDK from the wheel (`vendor=False`).
 
 ---
 
@@ -229,7 +276,8 @@ Priority order is the owner's ranking; build order follows dependencies. Request
 |---|---|---|
 | 1 | R5 + R7 | CI and the dependency floor are needed to build and test everything else; both change `pyproject.toml` and the CI workflow, so one session does both |
 | 2 | R4 | Library and template fixes first: R2 and R4 both change `scaffold.py` and the metric-views template, so they run in sequence |
-| 3 | R2, R8 | Wheel and packaging (R2) in parallel with skill reconciliation (R8). R8 owns `skills/`, so R8 also makes R2's skill wording change (installed package instead of the vendored path) |
+| 3 | R2 + R7a, R8 | Wheel and packaging (R2) in parallel with skill reconciliation (R8). R8 owns `skills/`, so R8 also makes R2's skill wording change (installed package instead of the vendored path) |
+| 3b | R7a publish | One deploying session publishes the wheel to the UC volume (single-writer wave) before anything installs it |
 | 4 | R1 | Publish the reconciled skills |
 | 5 | R3, R6 | Run kit and guided notebook consume R1, R2 and R4; R3 owns `templates/run/`, R6 owns the notebook and `docs/usage.md` (both touch `scaffold.py`: give it to R3, R6 adds helpers in a new module) |
 | 6 | R9 | End-to-end customer-path proof |

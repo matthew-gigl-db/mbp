@@ -38,6 +38,9 @@ dimensions:
   - name: Order Quarter
     expr: DATE_TRUNC('QUARTER', orders.o_orderdate)
     comment: "Calendar quarter the order was placed"
+  - name: Order Year
+    expr: YEAR(orders.o_orderdate)
+    comment: "Calendar year the order was placed, an integer (same name and meaning as Order Year in the revenue, profit, orders and market share views). Use it to group or join by year; do not derive a year with DATE_TRUNC('YEAR', Order Month)"
   - name: Return Flag
     expr: source.l_returnflag
     comment: "'R' = returned"
@@ -45,6 +48,7 @@ dimensions:
       - returned indicator
   - name: Ship Mode
     expr: source.l_shipmode
+    comment: "Exact ship mode code, one of AIR, FOB, MAIL, RAIL, REG AIR, SHIP, TRUCK. AIR and REG AIR are different modes: filter with = or IN on the exact codes, never with LIKE or ILIKE. A question about several modes is answered with one row per mode (group by Ship Mode)"
     synonyms:
       - shipping mode
   - name: Customer Key
@@ -64,7 +68,7 @@ dimensions:
 measures:
   - name: Returned Revenue
     expr: SUM(source.l_extendedprice * (1 - source.l_discount)) FILTER (WHERE source.l_returnflag = 'R')
-    comment: "Discounted revenue in USD on returned lines (TPC-H Q10 revenue lost)"
+    comment: "Discounted revenue in USD on returned lines (TPC-H Q10 revenue lost). A selection with no returned lines returns NULL; report the NULL as-is: do not replace it with 0 by COALESCE, IFNULL, NVL or CASE WHEN ... IS NULL THEN 0. A Return Flag other than R (for example N) has no returned lines, so Returned Revenue there is NULL"
     synonyms:
       - revenue lost to returns
       - returned item revenue
@@ -80,7 +84,7 @@ measures:
     comment: "Units on all lines in scope"
   - name: Return Rate
     expr: MEASURE(`Returned Quantity`) / MEASURE(`Shipped Quantity`)
-    comment: "Returned units over all units (quantity proxy for SCOR return rate, which is weight based)"
+    comment: "Returned units over all units, a fraction 0-1 (0.25 = 25%; the percentage format is display only). Return the value as is when a share or fraction is asked; do not multiply by 100. Quantity proxy for SCOR return rate, which is weight based"
     synonyms:
       - product return rate
       - returns percentage
@@ -94,7 +98,10 @@ measures:
     comment: "Number of order lines"
   - name: Return Line Rate
     expr: MEASURE(`Returned Line Count`) / MEASURE(`Line Item Count`)
-    comment: "Returned lines over all lines (line-count basis)"
+    comment: "Returned lines over all lines (line-count basis), a fraction 0-1 (0.25 = 25%; the percentage format is display only). Return the value as is when a share or fraction of lines is asked; do not multiply by 100. The average across nations (or any other grouping) is the overall rate: this measure with no grouping, not the mean of the per-group rates"
+    synonyms:
+      - refund rate on lines
+      - share of lines returned
     format:
       type: percentage
 

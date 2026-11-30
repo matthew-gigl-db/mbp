@@ -77,6 +77,36 @@
     "repo_path": {
       "type": "string", "minLength": 1,
       "description": "Workspace Git folder path the developer can write to (L100)."
+    },
+    "pages_domain_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Existing Discover domain id for the project's UC Pages (run kit Pages wave). Absent: the Pages session runs the dry run only ('publishing deferred')."
+    },
+    "pages_status": {
+      "type": "string",
+      "enum": ["DRAFT", "PUBLISHED"],
+      "description": "Status for live UC Pages upserts. Default DRAFT."
+    },
+    "sdk_distribution": {
+      "type": "string",
+      "enum": ["wheel", "vendored"],
+      "description": "How the project loads the SDK: the installed wheel (default) or the vendored copy (scaffold_project(vendor=True)). Recorded by scaffold_project."
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["catalog", "schema"],
+      "description": "Where the SDK skills are published in Unity Catalog (build-1 R1). Sessions load <catalog>.<schema>.<id> and fall back to the SDK skills/ folder.",
+      "properties": {
+        "catalog": {"type": "string", "minLength": 1, "description": "Catalog of the skills schema."},
+        "schema": {"type": "string", "minLength": 1, "description": "Skills schema (the SDK schema)."},
+        "ids": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "description": "snake_case skill ids, e.g. ontology_mv_synthesis."
+        }
+      }
     }
   }
 }

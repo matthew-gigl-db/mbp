@@ -31,8 +31,7 @@ Test (Databricks CLI v1.27.0, 2026-11-24): a scratch bundle with `variables.cata
 | `warehouse_id` | yes | | SQL warehouse the agents query with |
 | `catalog` | yes | | Catalog of the metric views (the environment discriminator) |
 | `schema` | yes | | Full metric view schema name, including any dev prefix that DAB 1 applies in `dev` |
-| `consumer_group` | no | `account users` | Group granted `CAN_RUN` |
-| `curator_group` | yes | | Group granted `CAN_EDIT`. No default: a permissions entry cannot be omitted conditionally, so you must name a group |
+| `agent_permissions` | no | `dev`: none beyond you (the deploying developer owns the agents); other targets: `CAN_RUN` for `account users` | List of `{level, user_name | group_name | service_principal_name}` on every agent, for example `CAN_RUN` for readers and `CAN_EDIT` for a curator group. Override the whole list per target in `variable-overrides.json` |
 | `genie_parent_path` | `prd` only | `dev`: `${workspace.root_path}/genie` | Workspace folder the agents are created in |
 
 ## 1. Write the overrides file
@@ -44,21 +43,35 @@ Create `.databricks/bundle/dev/variable-overrides.json` (gitignored; never commi
   "warehouse_id": "<warehouse id>",
   "catalog": "<metric view catalog>",
   "schema": "<metric view schema, with dev prefix>",
-  "curator_group": "<curator group>"
+  "agent_permissions": [
+    {"level": "CAN_RUN", "group_name": "<account-level reader group>"},
+    {"level": "CAN_RUN", "service_principal_name": "<service principal application id>"},
+    {"level": "CAN_EDIT", "group_name": "<curator group>"}
+  ]
 }
 ```
+
+`agent_permissions` is optional; leave it out to keep the target default.
+
+Take `catalog` and `schema` from the metric-views bundle's `resolved_target.json` (next step) rather than typing them: in `dev` the schema has the `dev_<user>_` prefix.
 
 For `prd`, write `.databricks/bundle/prd/variable-overrides.json` with the same keys plus `genie_parent_path`. For a validate-only check, placeholder values are fine.
 
 ## 2. Render the agent files
 
-From this folder, with the SDK on `PYTHONPATH` (or installed):
+Render from the metric-views bundle's resolved target, the single source of truth for catalog and schema. First write it (after DAB 1 is deployed):
 
 ```bash
-python -m genie_ontology_modeled_knowledge_sdk.geniespace render agents .rendered --params .databricks/bundle/dev/variable-overrides.json
+python -m genie_ontology_modeled_knowledge_sdk.targets resolve --bundle ../ontology-metric-views --target dev --out ../docs/registration/resolved_target.json
 ```
 
-The command maps `catalog` -> `${target_catalog}` and `schema` -> `${target_schema}`, writes every `agents/*.geniespace.json` to `.rendered/`, and exits 1 (writing nothing) if any token is unresolved. Re-run it after every agent file change and when you switch targets.
+Then, from this folder, with the SDK on `PYTHONPATH` (or installed):
+
+```bash
+python -m genie_ontology_modeled_knowledge_sdk.geniespace render agents .rendered --params ../docs/registration/resolved_target.json --check
+```
+
+The command maps `catalog` -> `${target_catalog}` and `schema` -> `${target_schema}` (keys `catalog`, `schema`, `warehouse_id`), writes every `agents/*.geniespace.json` to `.rendered/`, and exits 1 (writing nothing) if any token is unresolved. `--check` also looks up the target schema and every metric view identifier in Unity Catalog and exits non-zero listing the missing ones. Re-run it after every agent file change and when you switch targets.
 
 ## 3. Validate and deploy
 
@@ -75,6 +88,6 @@ Validate fails with `failed to read serialized genie space from file_path` until
 2. Add one entry under `resources.genie_spaces` in `resources/genie_agents.yml`, with `file_path: ../.rendered/<name>.geniespace.json`, the same `warehouse_id`, `parent_path` and `permissions` as `ontology_agent`, and its own `title` / `description`.
 3. Render (step 2) and validate (step 3).
 
-The template's `ontology_agent` points at a placeholder metric view `mv_placeholder`; replace it with your agents.
+The template's `ontology_agent` points at a placeholder metric view `mv_placeholder`. `scaffold_project` does not copy that placeholder file into a project (agent curation writes the real agents); replace the `ontology_agent` entry in `resources/genie_agents.yml` with your agents.
 
 Note for Databricks workspace Git folders: the workspace file editor cannot create files ending in `.geniespace.json` ("Requested node type [UNKNOWN] is not supported"). Write them from a terminal, the render CLI, or the workspace import API with `format: RAW`.

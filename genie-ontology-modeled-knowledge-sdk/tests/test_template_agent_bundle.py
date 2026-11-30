@@ -80,16 +80,24 @@ def test_targets_dev_and_prd():
 
 def test_variables():
     variables = _bundle()["variables"]
-    for name in ("warehouse_id", "catalog", "schema", "consumer_group", "curator_group", "genie_parent_path"):
+    for name in ("warehouse_id", "catalog", "schema", "agent_permissions", "genie_parent_path"):
         assert name in variables, name
         assert variables[name].get("description"), f"{name} has no description"
-    assert variables["consumer_group"]["default"] == "account users"
-    for required in ("warehouse_id", "catalog", "schema", "curator_group"):
+    assert "consumer_group" not in variables and "curator_group" not in variables
+    for required in ("warehouse_id", "catalog", "schema"):
         assert "default" not in variables[required], f"{required} must not have a default"
+    # Owner decision 2026-11-26: CAN_RUN for `account users` by default; dev adds no one beyond the developer.
+    perms = variables["agent_permissions"]
+    assert perms["type"] == "complex"
+    assert perms["default"] == [{"level": "CAN_RUN", "group_name": "account users"}]
+    assert _bundle()["targets"]["dev"]["variables"]["agent_permissions"] == []
+    assert "agent_permissions" not in (_bundle()["targets"]["prd"].get("variables") or {})
 
 
 def test_no_hosts_or_user_names():
-    texts = [(BUNDLE / "databricks.yml").read_text(encoding="utf-8")] + [p.read_text(encoding="utf-8") for p in _resource_files()]
+    texts = [(BUNDLE / "databricks.yml").read_text(encoding="utf-8")] + [
+        p.read_text(encoding="utf-8") for p in _resource_files()
+    ]
     for text in texts:
         assert "host:" not in text
         assert "user_name" not in text
@@ -118,8 +126,7 @@ def test_genie_spaces_resource_shape():
         assert spec["parent_path"] == "${var.genie_parent_path}"
         assert spec.get("title")
         assert spec.get("file_path"), f"{key}: file_path missing"
-        grants = {(p["level"], p.get("group_name")) for p in spec["permissions"]}
-        assert grants == {("CAN_RUN", "${var.consumer_group}"), ("CAN_EDIT", "${var.curator_group}")}
+        assert spec["permissions"] == "${var.agent_permissions}"
 
 
 def test_file_path_sources_exist():
@@ -143,9 +150,7 @@ def test_agent_file_tokenized_valid_and_renders(path: Path):
     assert "${var." not in text, "bundle variables are not interpolated in file_path JSON; use SDK tokens"
     for table in doc["data_sources"]["tables"]:
         assert table["identifier"].startswith(geniespace.TOKEN_IDENTIFIER_PREFIX + ".")
-    rendered = json.loads(
-        geniespace.render_space_text(text, {"catalog": "cat", "schema": "sch", "warehouse_id": "w"})
-    )
+    rendered = json.loads(geniespace.render_space_text(text, {"catalog": "cat", "schema": "sch", "warehouse_id": "w"}))
     assert geniespace.validate_space(rendered) == []
     assert all(t["identifier"].startswith("cat.sch.") for t in rendered["data_sources"]["tables"])
 
@@ -163,3 +168,9 @@ def test_readme_records_interpolation_result():
     assert re.search(r"CLI v\d+\.\d+\.\d+", readme)
     assert "geniespace render agents .rendered" in readme
     assert "variable-overrides.json" in readme
+
+
+def test_readme_renders_from_resolved_target():
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "--params" in readme and "resolved_target.json" in readme and "--check" in readme
+    assert "agent_permissions" in readme  # documents the per-target override

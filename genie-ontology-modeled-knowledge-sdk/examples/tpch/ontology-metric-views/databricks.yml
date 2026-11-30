@@ -20,25 +20,54 @@ variables:
   source_schema:
     description: Schema of the source tables, substituted for the source_schema token in metric view YAML
   warehouse_id:
-    description: SQL warehouse for ad hoc checks and the Genie Agent bundle (the job's tasks run on serverless notebooks)
+    description: Optional SQL warehouse, used only by ad hoc checks when set and reported in resolved_target.json (the job's tasks run on serverless notebooks)
+    default: ""
   schema_name:
     description: Name of the ontology schema that receives the metric views (prefixed per user in development mode)
     default: ontology
-  consumer_group:
-    description: Group granted USE_SCHEMA and SELECT on the ontology schema
-    default: account users
+  schema_grants:
+    description: >-
+      Unity Catalog grants on the ontology schema, a list of {principal,
+      privileges}. Default `account users`; dev defaults to the deploying
+      developer. Override the whole list per target in variable-overrides.json
+      to use a group or add a service principal (application id). Groups must
+      be account-level (workspace-local groups such as `admins` cannot hold
+      Unity Catalog grants).
+    type: complex
+    default:
+      - principal: account users
+        privileges: [USE_SCHEMA, SELECT]
+  # SDK wheel installed by every job task through the job environment (see
+  # README.md "SDK wheel"). The scaffold renders sdk_version from the SDK.
+  sdk_version:
+    description: Genie Ontology Modeled Knowledge SDK version to install (rendered by the scaffold from the SDK version)
+    default: 0.1.2
+  sdk_volume_path:
+    # No default on purpose: the /Volumes/<catalog>/<schema>/sdk_wheels path of
+    # the SDK bundle's volume differs per workspace.
+    description: Required. /Volumes path of the SDK bundle's sdk_wheels volume (set it in variable-overrides.json)
+  sdk_wheel_subpath:
+    description: Sub-path under sdk_volume_path that holds the pinned wheel; releases/<version> is kept for every published version (the SDK sdk_release job)
+    default: releases/${var.sdk_version}
+  sdk_wheel:
+    description: Full path of the SDK wheel the job environment installs
+    default: ${var.sdk_volume_path}/${var.sdk_wheel_subpath}/genie_ontology_modeled_knowledge_sdk-${var.sdk_version}-py3-none-any.whl
 
 targets:
   dev:
     mode: development
     default: true
-    # Placeholders so `bundle validate` passes. Real values go in
+    # Placeholders for the source and catalog values. Real values go in
     # .databricks/bundle/dev/variable-overrides.json (gitignored).
     variables:
       catalog: main
       source_catalog: samples
       source_schema: tpch
-      warehouse_id: "<set-in-variable-overrides>"
+      sdk_volume_path: /Volumes/main/ontology_sdk/sdk_wheels
+      # The deploying developer by default; override in variable-overrides.json.
+      schema_grants:
+        - principal: ${workspace.current_user.userName}
+          privileges: [USE_SCHEMA, SELECT]
 
   prd:
     mode: production

@@ -1,6 +1,6 @@
 # TPC-H dogfood project
 
-This folder is a Genie Ontology run project for the public `samples.tpch` data set, scaffolded by the SDK itself. Build-0 uses it to dogfood the SDK end to end: domain research, deep EDA, metric view synthesis and registration, UC Pages, Genie Agent curation, deployment and tuning. It holds no workspace-specific values.
+This folder is a Genie Ontology run project for the public `samples.tpch` data set, scaffolded by the SDK itself. Build-0 used it to dogfood the SDK end to end: domain research, deep EDA, metric view synthesis and registration, UC Pages, Genie Agent curation, deployment and tuning. Build 1 refreshed it: registration from the installed SDK wheel, DRAFT UC Pages in a development domain, exhaustive MV-first tuning and an independent report simulation. It holds no workspace-specific values except the agreed `docs/registration/resolved_target.json`.
 
 ## Inputs
 
@@ -9,7 +9,7 @@ This folder is a Genie Ontology run project for the public `samples.tpch` data s
 * `domain_name`: `tpch_supply_chain`
 * `source_tables`: `samples.tpch.{customer,orders,lineitem,part,partsupp,supplier,nation,region}`
 * `target_catalog`: `main`, `target_schema`: `ontology_tpch`. These are documented example values. The real dev catalog and schema come from the gitignored bundle overrides at deploy time
-* `max_metric_views_per_agent`: `50`
+* `max_metric_views_per_agent`: `50` (agents are split at `min(value, 30)`, so this now raises a config warning; build-1 observation 4)
 
 `samples` is read-only. Metric view `source:` references stay `${source_catalog}.${source_schema}` (bundle variables, `samples` / `tpch` in the `dev` target), and registration writes into the overrides' catalog.
 
@@ -19,17 +19,18 @@ This folder is a Genie Ontology run project for the public `samples.tpch` data s
 |---|---|
 | `sdk_config.json` | the inputs above |
 | `PROJECT_MEMORY.md` | `templates/run/PROJECT_MEMORY.md` |
-| `ontology-metric-views/` | `templates/ontology-metric-views` + vendored `src/genie_ontology_modeled_knowledge_sdk_vendored/{mv_yaml,manifest,geniespace}.py` |
+| `ontology-metric-views/` | `templates/ontology-metric-views`; build 1 installs the pinned SDK wheel through the job environment (no vendored folder) |
 | `ontology-genie-agents/` | `templates/ontology-genie-agents` |
 | `docs/plans/` | run kit: `waves.json`, `INDEX.md`, `README.md`, `plans/` |
 | `docs/research/` | domain research and KPI definitions (build-0 session 10a) |
 | `docs/semantics/` | glossary term files, 23 terms (session 10a) |
 | `docs/context/` | business rules and join criteria from supplemental context; empty here (the example has no supplemental documents) |
 | `docs/data_profiles/` | one profile per source table plus `data_model_summary.md` with verified joins (session 10b) |
-| `docs/registration/` | metric view registration and smoke / cardinality test results (session 12) |
-| `docs/pages/` | UC Pages dry-run results and the owner publish cell, `pages_registration.md` (session 13; publishing deferred to build 1) |
+| `docs/registration/` | metric view registration and smoke / cardinality test results (session 12; build-1 wheel run and DDL identity, session 30), `resolved_target.json` |
+| `docs/pages/` | `pages_registration.md`: build-0 dry run (session 13), then 23 terms as DRAFT pages in a development domain (build-1 session 31) |
 | `docs/deployment/` | Genie Agent deployment and probe results, `agent_validation.md` (session 15) |
-| `docs/tuning/` | benchmark questions, results and tuning plan (session 16) |
+| `docs/tuning/` | build 0: 15-question benchmark, results and tuning plan (session 16). Build 1: `benchmark/` (frozen question set with a holdout split, sessions 32-34), `tuning_plan_*.md`, `iterations/`, `accuracy_history.json` and `tuning_summary.md` (sessions 35-41: tuning split 83.8% -> 94.8%, holdout 83.3% -> 97.6%, converged at iteration 5, no agent instruction changes) |
+| `docs/evaluation/` | independent report simulation (session 42): `personas.md`, `ground_truth/`, `reports/`, `report_simulation_results.md` (83.75% over 40 turns) |
 | `docs/sessions/` | the run project's own session summaries; empty here (build-0 wrote its summaries in the SDK's `docs/sessions/`) |
 
 The scaffold creates these folders empty (`.gitkeep`); in this example the build-0 sessions above filled them. Session 14 also wrote `docs/domain_manifest.yml`.
@@ -49,7 +50,7 @@ The scaffold never overwrites existing files (unless `--force`) and never touche
 Both bundles read workspace-specific values from gitignored files. Never commit them:
 
 * `ontology-metric-views/.databricks/bundle/dev/variable-overrides.json`: `catalog`, `warehouse_id`
-* `ontology-genie-agents/.databricks/bundle/dev/variable-overrides.json`: `catalog`, `schema` (the dev-prefixed metric view schema), `warehouse_id`, `curator_group`
+* `ontology-genie-agents/.databricks/bundle/dev/variable-overrides.json`: `catalog`, `schema` (the dev-prefixed metric view schema), `warehouse_id`; optional `agent_permissions`
 
 ## Validate
 

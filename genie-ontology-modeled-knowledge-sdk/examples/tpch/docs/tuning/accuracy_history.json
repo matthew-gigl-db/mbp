@@ -1,0 +1,209 @@
+[
+  {
+    "changes": [],
+    "eval_run_id": "01f1e95a7f2e12baa07333ab54feff30",
+    "holdout": {
+      "accuracy": 0.8333333333333334,
+      "correct": 35,
+      "n": 42
+    },
+    "iteration": 0,
+    "label": "baseline",
+    "started_at": "2026-11-26T05:30:31+00:00",
+    "tuning": {
+      "accuracy": 0.837696335078534,
+      "correct": 160,
+      "n": 191
+    }
+  },
+  {
+    "changes": [
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_returns",
+        "what": "Return Rate / Return Line Rate comments (fraction, overall average), Returned Revenue NULL comment, Ship Mode comment"
+      },
+      {
+        "step": 2,
+        "view": "mv_tpch_supply_chain_returns",
+        "what": "Return Line Rate synonyms: refund rate on lines, share of lines returned"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_fulfillment",
+        "what": "Ship Mode exact codes comment; High Priority boolean comment; On-Time Shipping/Delivery Rate fraction comments"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_market_share",
+        "what": "view + Market Volume comments: national share formula, 0-1 fraction, across all years, NULL on empty"
+      },
+      {
+        "step": 6,
+        "view": "mv_tpch_supply_chain_market_share",
+        "what": "new measure Order Count (distinct l_orderkey)"
+      },
+      {
+        "step": 6,
+        "view": "mv_tpch_supply_chain_revenue",
+        "what": "new measure Discount Share = Discount Revenue / Gross Sales"
+      },
+      {
+        "step": 4,
+        "view": "mv_tpch_supply_chain_revenue",
+        "what": "Average Discount percentage format, exact 2 places"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_revenue",
+        "what": "Revenue (ratio vs Order Total Price, NULL), Order Count, Average Discount comments"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_profit",
+        "what": "view comment YoY absolute change; Profit NULL + inner join on Order Year"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_orders",
+        "what": "High Priority boolean comment; Ordering Customer Count list-matching-nations comment"
+      },
+      {
+        "step": 8,
+        "view": "glossary",
+        "what": "National Market Share term (0-1 fraction, MV formula) + DRAFT page 05defcc6 re-upserted"
+      }
+    ],
+    "eval_run_id": "01f1e99cec631b77b86afd76cfd9923e",
+    "holdout": {
+      "accuracy": 0.9285714285714286,
+      "correct": 39,
+      "n": 42
+    },
+    "iteration": 1,
+    "label": "tuning_plan_01",
+    "started_at": "2026-11-26T13:26:01+00:00",
+    "tuning": {
+      "accuracy": 0.9267015706806283,
+      "correct": 177,
+      "n": 191
+    }
+  },
+  {
+    "changes": [
+      {
+        "step": 6,
+        "view": "mv_tpch_supply_chain_returns",
+        "what": "new dimension Order Year = YEAR(orders.o_orderdate) (integer, same as other views)"
+      },
+      {
+        "step": 5,
+        "view": "mv_tpch_supply_chain_revenue",
+        "what": "Average Discount expression ROUND(AVG(l_discount), 4); comment updated"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_profit",
+        "what": "view comment: YoY keeps every year (first year NULL change), only the changes asked for"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_supply_cost",
+        "what": "Supplier Count comment: inner join Supplier Nation to Customer Nation, no FULL OUTER JOIN / COALESCE"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_market_share",
+        "what": "Supplier Nation comment: share of total market volume 0-1 rounded to 4 decimals; top question returns one row"
+      }
+    ],
+    "eval_run_id": "01f1e9a5cbae1ec8817029d8fb8334e6",
+    "holdout": {
+      "accuracy": 0.9761904761904762,
+      "correct": 41,
+      "n": 42
+    },
+    "iteration": 2,
+    "label": "tuning_plan_02",
+    "started_at": "2026-11-26T14:29:31+00:00",
+    "tuning": {
+      "accuracy": 0.9424083769633508,
+      "correct": 180,
+      "n": 191
+    }
+  },
+  {
+    "changes": [
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_fulfillment",
+        "what": "Q12 Late Receipt Count comment: Q12 reports per ship mode and priority group; keep Ship Mode with High Priority when modes are named"
+      }
+    ],
+    "eval_run_id": "01f1e9ae68ee11e59b439813000f7b87",
+    "holdout": {
+      "accuracy": 0.8809523809523809,
+      "correct": 37,
+      "n": 42
+    },
+    "iteration": 3,
+    "label": "tuning_plan_03",
+    "started_at": "2026-11-26T15:31:11+00:00",
+    "tuning": {
+      "accuracy": 0.93717277486911,
+      "correct": 179,
+      "n": 191
+    }
+  },
+  {
+    "changes": [
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_profit",
+        "what": "view comment: YoY difference only when YoY/annual change or growth is asked; a change over a range of years is a trend (Profit per Order Year)"
+      },
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_revenue",
+        "what": "Revenue comment: net revenue = this measure, do not subtract Returned Revenue; inner join on Ship Mode across views"
+      }
+    ],
+    "eval_run_id": "01f1e9b700941e0babec9fa9438fbc86",
+    "holdout": {
+      "accuracy": 0.9285714285714286,
+      "correct": 39,
+      "n": 42
+    },
+    "iteration": 4,
+    "label": "tuning_plan_04",
+    "started_at": "2026-11-26T16:32:42+00:00",
+    "tuning": {
+      "accuracy": 0.9424083769633508,
+      "correct": 180,
+      "n": 191
+    }
+  },
+  {
+    "changes": [
+      {
+        "step": 1,
+        "view": "mv_tpch_supply_chain_returns",
+        "what": "Returned Revenue comment: report NULL as-is, no COALESCE/IFNULL/NVL/CASE WHEN ... IS NULL THEN 0; Return Flag other than R has no returned lines (NULL)"
+      }
+    ],
+    "eval_run_id": "01f1e9bfb0df1b80b8150581a4dc3e1d",
+    "holdout": {
+      "accuracy": 0.9761904761904762,
+      "correct": 41,
+      "n": 42
+    },
+    "iteration": 5,
+    "label": "tuning_plan_05",
+    "started_at": "2026-11-26T17:34:53+00:00",
+    "tuning": {
+      "accuracy": 0.9476439790575916,
+      "correct": 181,
+      "n": 191
+    }
+  }
+]
