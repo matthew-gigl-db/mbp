@@ -34,6 +34,7 @@ Verified:
 * Bakehouse `register_metric_views` SUCCESS on `releases/0.1.1`, then on `releases/0.1.2` (3 metric views, smoke 3/3, cardinality 0 failed).
 * Both release folders present after a further SDK deploy; Unity Catalog lists both principals on the SDK schema.
 * `pytest` 506 passed; the new template test fails on the pre-change template.
+* Skills republished to Unity Catalog with `notebooks/publish_skills` (one-time runs, SDK 0.1.2 from `releases/0.1.2`): dry run `128627590468773` planned 1 change (`ontology_tuning/SKILL.md`, the post-0.1.1 owner-acceptance text); publish run `1055078473901390` applied it; dry-run recheck `325882700811833` reported 0 changes. The other five SDK skills were already current. `publish_skills` now installs the wheel from `releases/<version>/` instead of `.internal/`.
 
 ## Decisions
 
@@ -90,7 +91,6 @@ The bakehouse project was first scaffolded with the template's generic bundle na
 ### Owner follow-ups (not blocking the merge)
 
 * Move the CI files to `.github/workflows/` and pin the publish-skills action to a reviewed commit (B12).
-* Run `publish_skills` so Unity Catalog has the latest `ontology-tuning` skill (B14).
 * Decide on the orphan schema (B8) and drop the `scratch_*` metric views.
 * Point the `check_prereqs` wheel check at `releases/<version>/` in the next version (B2 follow-up).
 * The 99.0% TPC-H figure is an offline rescore; reworded questions x032 and x062 need a new evaluation.
