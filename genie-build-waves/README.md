@@ -212,6 +212,16 @@ Optional variables (with defaults): `project_name` (`"Genie Build Waves"`, used 
 
 Background: [docs/plans/2026-10-26_instance-state-isolation.md](docs/plans/2026-10-26_instance-state-isolation.md).
 
+**A dedicated build Git folder per instance.** Use a `build_root` Git folder that only this instance uses, not the folder you work in interactively, demo from, or build another project in. Clone a second Git folder of the same repo for the build if needed, and review from the remote branch or your own folder. Reasons, all seen in real builds:
+
+* Sessions and the integrator run the project's tests **in place** in `build_root`, so gitignored files there are part of the test environment. A `.databricks/` cache left by an interactive `bundle validate` broke a file-set comparison test in one build.
+* The folder must stay on the build branch for the whole build (branch sync never switches it), and a blocked or failed session leaves its files uncommitted there between runs. Interactive work can overwrite them, and an incoming commit that touches one fails the next `w<wave>_sync`.
+* A demo or other work in the same folder then has to wait for the build, or switch the folder's branch and break the next run.
+
+Pick `build_branch` before the first build: an instance's branch only changes by redeploying it (see "Retarget after merge").
+
+**Test ownership warning.** Setup warns when a session owns a file or folder that a test under `test_roots` (default `tests/`) is named for, for example `src/pkg/manifest/schema/` and `tests/unit/test_schema.py`, and no session in the same wave owns that test. A change the test pins would fail the gate one session run later. See `test_roots` in [docs/manifest-schema.md](docs/manifest-schema.md).
+
 ### 3. Run setup to patch jobs
 
 ```bash
@@ -304,7 +314,8 @@ An agent outside the workspace (a coding agent, an operations agent) can watch b
 3. Grant it `CAN_READ` on `build_root` (the project Git folder; the bundle does not manage it). Never more. Do not grant it the shared `/Workspace/.bundle` folder: a grant there covers every bundle deployed under it.
    * If the workspace uses IP access lists, allow the agent's egress address first (a `/32` when you know it); changes take a few minutes to apply.
    * Give the agent a Databricks CLI profile with `scopes = jobs,workspace` (plus `files` to read the UC skill): the CLI requests `all-apis` by default and a scoped secret is refused.
-   * Levels 3-4: a fine-grained Git token on the project repo with **Contents: Read and write** (add Pull requests write only to post its review), ideally for the agent's own Git identity so its commits are not attributed to you. Check with `git push --dry-run` before the first run.
+   * Levels 3-4: a fine-grained Git token on the project repo with **Contents: Read and write** (add Pull requests write only to post its review), ideally for the agent's own Git identity so its commits are not attributed to you. The monitor checks `git push --dry-run` before its first run or repair and reports the level actually in effect (a failed push check means level 2 until fixed).
+   * Credentials are read when the agent's session starts. After you rotate the Git token or the OAuth secret, start a new monitor session with a hand-off brief and end the old one; a running session keeps the old credential.
 4. Set the bundle variables in your vars file (or with `--var`): `monitor_principal` = its application (client) ID, and `monitor_job_level` = `CAN_VIEW` (report, the default) or `CAN_MANAGE_RUN` (repair). `scripts/deploy_instance.py` refuses any other level or a user name. The same level applies to the build job and the setup job: `CAN_MANAGE_RUN` also lets a level 4 monitor run setup (job defaults only) to apply its own tier 3 grants; setup pulls the build branch first and drops any grant outside `authorization_policy.monitor_may_authorize`. Then deploy and run setup.
 
 **What deploy grants:** `build_waves.job.yml` declares the build job's permissions: `monitor_principal` at `monitor_job_level`, plus the deployer as `IS_OWNER` (added by the CLI). The CLI drops the monitor entry when `monitor_principal` is empty. This makes the bundle the owner of the build job's ACL: every deploy sets it to exactly these entries, so clearing `monitor_principal` revokes the grant on the next deploy, and grants added in the UI are expected to be removed (not yet verified). Put any other build job grants in the bundle (top-level `permissions` or a target override), not in the UI. `jobs/reset` in setup does not touch permissions. `setup_build_waves.job.yml` declares the same monitor entry on the setup job (so a level 4 monitor can run it and read its output); the smoke job gets no monitor grant.

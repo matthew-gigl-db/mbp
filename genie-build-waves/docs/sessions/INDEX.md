@@ -1,5 +1,11 @@
 # Session Summaries — genie-build-waves
 
+## 2026-12-15
+
+| Session | Summary |
+|---|---|
+| [build-efficiency-p2-p4-p8](2026-12-15_build-efficiency-p2-p4-p8.md) | Decisions recorded for the Build 2 efficiency proposals (P7 deferred, rest adopted). P2: setup warns when a session owns the subject of a test (by test name) that no session in its wave owns (`test_roots`); name matching chosen after import matching gave 58 warnings on the real repo. P4: monitor section 0 (push check at start, effective level, new session after credential rotation, owner-push mode). P8: dedicated build Git folder guidance. 238 pass. |
+
 ## 2026-11-25
 
 | Session | Summary |

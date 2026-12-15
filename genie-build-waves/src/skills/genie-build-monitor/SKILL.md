@@ -53,6 +53,16 @@ The setup job also publishes this file as the UC Skill `<skills_catalog>.<skills
    * When the owner answers, re-read the run state and the build branch head before acting (they may have changed), then act only on the option they chose.
    * **Goal over mechanism.** If the owner's answer names a mechanism (a repair from a given task, a fresh run, which tasks to rerun) that this skill says will not achieve the goal the owner states, for example a repair from `w<w>_sessions` to rerun a session whose iteration ended SUCCESS: at level 4, take the action this skill says does achieve that goal, provided it stays within the same guardrails, `max_repairs` budget, waves and scope, and report what you did instead and why (quote the skill line). Below level 4, or when the alternative would need a broader permission, more repairs, other waves, another stop condition or an action the owner excluded, report the conflict with your recommendation and wait.
 
+## 0. Start of a session
+
+Do this once, before your first run, repair or fix, and put the result in your first message.
+
+1. Identity (guardrail 1).
+2. **Levels 3-4: push check.** Sync your checkout to the remote `build_branch` and run `git push --dry-run origin <build_branch>`. If it fails, you are at level 2 until it passes (repairs only, no commits), even when you were given level 3 or 4.
+3. **Report the effective level** in your first message: `Level 4 requested, level 4 in effect.` or `Level 4 requested, level 2 in effect: push check failed with <exact error>.` Never let a level 3-4 build silently become level 2.
+4. **Credentials are fixed for the session.** Your environment's secrets (Git token, Databricks OAuth secret) are read when your session starts; a credential the owner rotates later does not reach you. After a rotation, the owner starts a new monitor session with a hand-off brief and ends this one. Do not ask the running session to reload, and do not retry with the old credential (`401 Bad credentials`, `invalid_client`): report the error and say a new session is needed.
+5. **Owner-push mode** (levels 3-4 while the push check fails, if the owner agrees): where a decision-table row lets you push a fix, post an escalation report (guardrail 10) with the exact diff instead: repo, branch, each file, the lines, and the unified diff, plus the task you will repair from. Push nothing. When the owner replies naming the commit, check that the commit is on the remote `build_branch` and contains your diff, then continue as if you had pushed it (repair from `w<w>_sync`, or the fresh run section 6 step 4 names). Each such fix still counts against `max_repairs`.
+
 ## 1. Find the run and its task states
 
 * `databricks jobs list-runs --job-id <job_id> --limit 5 -o json`: pick `run_id`; note `state.life_cycle_state` / `result_state`.
@@ -143,7 +153,7 @@ databricks jobs repair-run <run_id> --no-wait --json '{
 
 ## 6. Fix and repair (levels 3-4)
 
-Only for the decision-table rows that allow it, and only on a finished run. Before the first fix, check you can push: `git push --dry-run origin <build_branch>` must succeed. If it fails (for example 403), report it and stay at level 2.
+Only for the decision-table rows that allow it, and only on a finished run. The push check (section 0 step 2) must have passed in this session; if it failed (for example 403 or 401), you are at level 2: use owner-push mode (section 0 step 5) or report the fix.
 
 1. Confirm no run is active (guardrail 4). Level 3: the fix is in no re-running session's `owned_paths`. Level 4: it is in no `owned_paths` except the failed session's, and inside the project's bundle source.
 2. Clone or fetch `repo`, check out `build_branch` at the remote head (`git pull --ff-only`), make the smallest change, run the checks the plan names (for bundles: `databricks bundle validate --strict --target <target>`). If a check fails only because your credentials lack a scope (for example a warehouse `lookup` needs `sql`), report the exact error; do not widen scopes or work around it.

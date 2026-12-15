@@ -1,6 +1,6 @@
 # Build efficiency proposals from a consumer build
 
-**Status:** proposals, not scheduled. Each item has a proposed decision (adopt / defer / drop) for the owner to confirm.
+**Status:** decided 2026-12-15 (owner confirmed the proposed decisions; see Decisions). P2, P4 and P8 done on branch `mg-genie-build-waves-efficiency-p2-p4-p8`; the rest are scheduled in the order below.
 **Date:** 2026-12-13
 **Source:** a consumer project's second build (3 runnable waves, 6 sessions, level 4 external monitor). Wave 2-1 needed three runs, two fresh runs and two owner or monitor pushes before it passed; waves 2-2 and 2-4 then ran without intervention.
 **Related:** `2026-11-15_framework-backlog.md` (items 7, 10, 11, 12), `2026-11-15_failing-session-iterations-design.md`, `src/skills/genie-build-monitor/SKILL.md`, `docs/prompts/repair-failed-wave.md`, `src/notebooks/waves_manifest.py`.
@@ -29,6 +29,21 @@ Every problem was reported precisely: the gate and session status named the file
 | P8 | Dedicated build Git folder per instance | New (README / planner guidance) | **Adopt** (docs) | Small |
 
 Suggested order: P2, P4, P8 (docs and a validator warning, no job-graph change), then P3, then P1 with backlog item 7, then P5 with item 12, P6, P7.
+
+## Decisions (2026-12-15)
+
+The owner confirmed every proposed decision.
+
+| # | Decision | State |
+|---|---|---|
+| P1 | Adopt, with backlog item 7 | Open; next framework build that changes the job graph (test on a scratch instance) |
+| P2 | Adopt | **Done** (branch above): `waves_manifest.unowned_test_warnings`, setup "Validate manifest" cell, manifest `test_roots`, planner rule, `tests/test_unowned_tests.py`. Matches tests **by name** (`test_schema.py` for an owned `schema.py` or `schema/` folder), not by import: on the Build 2 repo, import matching gave 58 warnings and missed `tests/unit/test_schema.py`; name matching gives 4 (one per session), including that test. `shared_test_paths` not added (it needs gate support; revisit with P3) |
+| P3 | Adopt | Open; next |
+| P4 | Adopt (docs) | **Done**: monitor skill section 0 (push check at start, effective level in the first message, credentials fixed per session, owner-push mode), section 6, requirements doc, README |
+| P5 | Adopt, with backlog item 12 | Open |
+| P6 | Adopt | Open |
+| P7 | Defer until P1 ships | Deferred |
+| P8 | Adopt (docs) | **Done** (docs): README "A dedicated build Git folder per instance", planner Step 7. The setup warning for recent human activity in `build_root` is not built (needs audit or Repos history); revisit with P3's hygiene check |
 
 ## P1. Blocked on an unowned file must be re-runnable by a repair
 
@@ -114,4 +129,4 @@ Proposed (README "Instances" and planner skill):
 
 ## Done when
 
-The owner has confirmed adopt / defer / drop for each item, with a branch or plan for the adopted ones, and the backlog summary table links this file for P1 and P5.
+The owner has confirmed adopt / defer / drop for each item, with a branch or plan for the adopted ones, and the backlog summary table links this file for P1 and P5. (Decisions recorded and backlog linked 2026-12-15.)

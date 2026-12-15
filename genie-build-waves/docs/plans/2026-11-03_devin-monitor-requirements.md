@@ -84,6 +84,7 @@ Anything shared with the `users` group (dashboards, folders, queries) is readabl
 * Databricks CLI, pinned to the version the bundle documents (`databricks --version`). Install the Python SDK only if the monitor skill needs it.
 * Secrets: `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET`. Store them as **personal secrets on a Devin service user you manage** (or your own personal secrets while testing), not as organization secrets, which every session in the Devin organization can read. See [Secret Management in Devin](../../../unity-gateway/devin-mcp/docs/guide.md#secret-management-in-devin) for the scopes and what is still unverified.
 * Ignore any Databricks credentials already present in the environment from other teams; the monitor must use its own principal. Have the first step print `databricks current-user me` and stop if the identity is not the monitor principal.
+* **Secrets are snapshotted at session start** (seen 2026-12, Clean Rooms SDK Build 2): after the owner rotated the Git token, the running session still got `401 Bad credentials`; only a new session picked up the new token. After any rotation, start a new monitor session with a hand-off brief and end the old one. Do not ask a running session to reload. Monitor skill section 0 has the monitor run its push check at start and report the effective level, so a failed check shows up in its first message, not as a level 4 build quietly working at level 2.
 
 ### Network policy
 
@@ -147,7 +148,7 @@ Limit level 2 to one automatic repair per wave per run; after that, escalate.
 3. Exporting a file under `build_root` (the manifest works before the first run) succeeds; exporting a file in a folder shared with neither the principal nor `users` (for example the owner's own bundle deploy folder) is denied or reports "doesn't exist". Do not test with a listing: folder names are visible when anything inside is shared.
 4. A call outside the secret's scopes (for example `databricks catalogs list`) is rejected, which shows the secret is scoped and not `all-apis`.
 5. Level 2 only: a repair of a finished smoke run succeeds and runs as the job's `run_as`.
-6. Levels 3-4: `git push --dry-run origin <build_branch>` succeeds before the first run. After a push to the build branch, a repair from `w<w>_sync` reports `SYNC_PULLED` with the pushed commit, and the integrator's next push succeeds.
+6. Levels 3-4: `git push --dry-run origin <build_branch>` succeeds before the first run, and the monitor's first message states the effective level (monitor skill section 0). After a push to the build branch, a repair from `w<w>_sync` reports `SYNC_PULLED` with the pushed commit, and the integrator's next push succeeds.
 7. A test notification (or one scheduled tick) produces one report and no duplicate sessions.
 
 ## Open questions
