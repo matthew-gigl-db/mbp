@@ -24,6 +24,7 @@ B12-B16 were added by the owner on 2026-11-30 from the independent read-only rev
 | B14 | [Skills and templates carry a published version](#b14-skills-and-templates-carry-a-published-version) | review L6 | S-M |
 | B15 | [Say what "never overwritten" covers](#b15-say-what-never-overwritten-covers) | review L8 | S |
 | B16 | [A release needs one run that checks every wave](#b16-a-release-needs-one-run-that-checks-every-wave) | review L7 | M |
+| B30 | [Remove `taskValues.set` from `register_single_mv` (supersedes PR #19)](#b30-remove-taskvaluesset-from-register_single_mv-supersedes-pr-19) | PR #19; loop failures on a customer workspace (2026-11-30) | S |
 | F1-F3 | [Fixed during build 1: keep the regression tests](#fixed-during-build-1) | rows 11, 14, 15 | - |
 
 ---
@@ -256,6 +257,41 @@ B12-B16 were added by the owner on 2026-11-30 from the independent read-only rev
 **Acceptance criteria.**
 - [ ] A release verdict lists every wave with `pass`, none `disabled`, all on the release commit.
 - [ ] A release is refused when the newest verdict has a `disabled` wave.
+
+## B30. Remove `taskValues.set` from `register_single_mv` (supersedes PR #19)
+
+**Problem.** `register_single_mv` is the inner task of the `register_each_mv` `for_each_task` in the metric-views bundle (DAB 1). Its exit cell calls `dbutils.jobs.taskValues.set(key="summary", value=summary)` just before `dbutils.notebook.exit(json.dumps(summary))`. In workspaces where setting task values inside a `for_each` iteration is not available (Beta), every iteration fails after the metric view has already been created, so the registration job fails although the views exist.
+
+**Evidence.**
+* Open PR #19 (2026-11-29, external contributor `nulledBrad`) reports it from a customer workspace run (2026-11-30 failures) and removes the call. It has merge conflicts because build 1 (PR #21) rewrote both notebooks (multi-line `summary` with `catalog` / `schema`, Databricks cell metadata), and it has no comments or reviews.
+* On `main` at `7b9fc3a` the call is still in `templates/ontology-metric-views/notebooks/register_single_mv.ipynb` and `examples/tpch/ontology-metric-views/notebooks/register_single_mv.ipynb`; `templates/ontology-metric-views/resources/register_metric_views.job.yml` still runs that notebook as the `for_each_task` inner task.
+* No test covers it. The build-1 TPC-H and bakehouse registration runs passed only because their workspace accepts the call.
+
+**Change.**
+1. Remove the `dbutils.jobs.taskValues.set(key="summary", value=summary)` line from both `register_single_mv` notebooks and keep `dbutils.notebook.exit(json.dumps(summary))` as the iteration's output.
+2. Add `test_register_single_mv_sets_no_task_values` to `tests/test_template_mv_bundle.py`, parametrized over the template bundle and the TPC-H bundle: the notebook's code cells contain no `taskValues.set(` and do contain `notebook.exit(`.
+3. Leave the other `taskValues.set` calls alone (`generate_manifest`, whose `metric_view_list` feeds the loop, plus `smoke_test` and `cardinality_test`): they run as normal tasks outside the loop.
+4. Credit PR #19 and its author in the commit message; close PR #19 with a note that points to the build-2 PR.
+5. Version bump and CHANGELOG entry (template content change; see B14).
+
+**Files.** `templates/ontology-metric-views/notebooks/register_single_mv.ipynb`, `examples/tpch/ontology-metric-views/notebooks/register_single_mv.ipynb`, `tests/test_template_mv_bundle.py`, `CHANGELOG.md`, `pyproject.toml` (version).
+
+**Acceptance criteria.**
+- [ ] Neither `register_single_mv` notebook contains `taskValues.set(`.
+- [ ] `test_register_single_mv_sets_no_task_values` passes for the template and the TPC-H bundle (and fails on the current notebooks).
+- [ ] `register_each_mv` finishes `SUCCESS` for every iteration on a workspace that rejects task values in a loop (fallback if no such workspace is available: dev `bundle validate --strict` plus the unit test).
+- [ ] The TPC-H `register_metric_views` run in the existing development workspace still succeeds.
+- [ ] PR #19 is closed with a reference to the build-2 PR.
+
+**Sequencing.** No dependencies. Build it before any build-2 run that loops over metric views on a customer workspace, alongside B1, B14 and B16 (the release-hygiene group), so the next release carries the fix.
+
+## Sequencing
+
+Build 2 is not planned yet; this records the ordering constraints known so far.
+
+| Request | Constraint |
+|---|---|
+| B30 | No dependencies. Before any build-2 run that loops over metric views on a customer workspace; grouped with B1, B14, B16 so the next release includes it |
 
 ## Fixed during build 1
 
