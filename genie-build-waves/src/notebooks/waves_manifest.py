@@ -28,6 +28,7 @@ import re
 
 from app_probes import validate_probe, validate_probe_auth
 from authorizations import render_authorizations, validate_authorizations
+from session_status import is_owned, matches_any, norm_path
 
 VALID_MODES = {"edit", "execute", "configure", "converge"}
 VALID_TARGET_TYPES = {"app", "job", "pipeline", "dashboard", "genie_space", "table"}
@@ -298,6 +299,10 @@ def validate_manifest(m: dict) -> tuple[list[str], list[str]]:
     elif br is None and sync_enabled(m):
         warnings.append("no top-level branch: setup then syncs to the build job's branch default, which can be empty "
                         "or stale before setup patches the job (SETUP_SYNC_FAILED). Set \"branch\" to the build branch")
+    tr = m.get("test_roots")
+    if tr is not None and (not isinstance(tr, list) or not tr or not all(
+            isinstance(r, str) and r.strip() and not os.path.isabs(r) and ".." not in r.split("/") for r in tr)):
+        errors.append(f"test_roots must be a non-empty list of paths relative to build_root (got {tr!r})")
     n_tasks = job_task_count(m)
     if n_tasks > MAX_JOB_TASKS:
         errors.append(f"the build job would have {n_tasks} tasks; Lakeflow Jobs allows {MAX_JOB_TASKS}. "
@@ -387,6 +392,166 @@ def validate_manifest(m: dict) -> tuple[list[str], list[str]]:
 
     a_err, a_warn = validate_authorizations(m)
     return errors + a_err, warnings + a_warn
+
+
+# --- Test ownership (setup warnings only) ---------------------------------------
+# A session that owns source but not the existing tests that pin it (a schema version, a constant,
+# a public signature) fails at the gate, one full session run later. Setup warns before the build:
+# for each edit/converge session of a runnable wave, test files under test_roots that are named for
+# a file or folder the session owns (test_schema.py, schema_test.go, schema.test.ts, SchemaTest.java
+# for schema.py or a schema/ folder) and mention that name, but that no session in the same wave owns.
+# Matching by name, not by import: a package imported by every test would flag every test (tried on a
+# real 279-file repo: 58 warnings, and the test that broke its build was not among them). It can
+# still miss a pinning test with another name; it never fails setup.
+# Background: docs/plans/2026-12-13_build-efficiency-proposals.md (P2).
+
+DEFAULT_TEST_ROOTS = ["tests/"]
+TEST_FILE_EXTS = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".sql", ".scala", ".java", ".kt",
+                  ".go", ".rb")
+SKIP_DIRS = {"node_modules", "__pycache__", "dist", "venv"}  # plus every dot directory
+MAX_REPO_FILES = 20000
+MAX_TEST_FILE_BYTES = 1_000_000
+MAX_TEST_OWNERSHIP_WARNINGS = 20
+MAX_TESTS_PER_WARNING = 5
+_GLOB_CHARS = set("*?[")
+# Names too generic to identify a module's test.
+_GENERIC_STEMS = {"__init__", "__main__", "index", "conftest", "main", "mod", "src", "lib", "test", "tests"}
+_TEST_SUFFIXES = ("_test", ".test", ".spec", "_spec")  # plus CamelCase ...Test (not conftest)
+
+
+# Helper names avoid a test_ prefix, so pytest never collects them when a test imports them by name.
+def manifest_test_roots(m: dict) -> list[str]:
+    tr = m.get("test_roots")
+    return tr if isinstance(tr, list) and tr else DEFAULT_TEST_ROOTS
+
+
+def _under_roots(path: str, roots) -> bool:
+    p = norm_path(path)
+    for r in roots:
+        r = norm_path(r).rstrip("/")
+        if r in ("", ".") or p == r or p.startswith(r + "/"):
+            return True
+    return False
+
+
+def subject_of_test(path: str):
+    """The module name a test file is named for, lower case, or None.
+
+    test_schema.py, schema_test.go, schema.test.ts, schema.spec.js, schema_spec.rb, SchemaTest.java -> 'schema'.
+    """
+    b = os.path.basename(norm_path(path))
+    for ext in sorted(TEST_FILE_EXTS, key=len, reverse=True):
+        if b.endswith(ext):
+            b = b[:-len(ext)]
+            break
+    else:
+        return None
+    low = b.lower()
+    if low.startswith("test_"):
+        return low[5:] or None
+    for suf in _TEST_SUFFIXES:
+        if low.endswith(suf) and len(low) > len(suf):
+            return low[:-len(suf)]
+    if b.endswith("Test") and len(b) > 4:
+        return low[:-4]
+    return None
+
+
+def owned_names(session: dict, files, roots) -> dict:
+    """Lower-case names a test of the session's owned source would be named for -> an owned path.
+
+    Every owned file outside test_roots gives its name without the last extension (schema.py ->
+    'schema'); a file matched through a wildcard glob also gives its folder's name (schema/x.json
+    under 'src/pkg/**' -> 'schema'), since the session owns that folder's content.
+    """
+    out = {}
+    for f in files:
+        if _under_roots(f, roots) or not is_owned(f, session):
+            continue
+        name = os.path.splitext(os.path.basename(f))[0].lower()
+        out.setdefault(name, f)
+        if any(_GLOB_CHARS & set(g) and matches_any(f, [g]) for g in session.get("owned_paths") or []):
+            parent = os.path.dirname(f)
+            if parent:
+                out.setdefault(os.path.basename(parent).lower(), parent + "/")
+    return {k: v for k, v in out.items() if len(k) >= 3 and k not in _GENERIC_STEMS}
+
+
+def unowned_test_warnings(m: dict, repo_files, read_file) -> list[str]:
+    """Warnings for tests named for a session's owned source that no session in the wave owns.
+
+    repo_files: build_root-relative file paths (list_repo_files). read_file(path) -> text; an
+    exception or None counts as no text (no warning). The test must mention the name it is named
+    for. git / hybrid workflows only; archived waves are skipped.
+    """
+    if (m.get("workflow") or {}).get("mode", "git") not in SYNC_WORKFLOW_MODES:
+        return []
+    roots = manifest_test_roots(m)
+    files = [norm_path(f) for f in repo_files or []]
+    tests = [(f, subject_of_test(f)) for f in files if _under_roots(f, roots)]
+    tests = [(f, subj) for f, subj in tests if subj]
+    if not tests:
+        return []
+    texts = {}
+
+    def text(path):
+        if path not in texts:
+            try:
+                texts[path] = read_file(path) or ""
+            except Exception:
+                texts[path] = ""
+        return texts[path]
+
+    out = []
+    for wv in runnable_waves(m):
+        wid = wv.get("wave_id")
+        wave_sessions = wv.get("sessions") or []
+        for s in wave_sessions:
+            if s.get("mode", "edit") not in ("edit", "converge") or not s.get("owned_paths"):
+                continue
+            names = owned_names(s, files, roots)
+            if not names:
+                continue
+            pairs = []  # (test, owned path it is named for)
+            for t, subj in tests:
+                owned = names.get(subj)
+                if not owned or any(is_owned(t, o) for o in wave_sessions):
+                    continue
+                if not re.search(r"(?<![A-Za-z0-9])" + re.escape(subj) + r"(?![A-Za-z0-9])", text(t), re.I):
+                    continue
+                pairs.append((t, owned))
+            if not pairs:
+                continue
+            # One warning per session; a broad converge session can own the subject of many tests.
+            shown = ", ".join(f"{t} (for {owned})" for t, owned in pairs[:MAX_TESTS_PER_WARNING])
+            more = f" and {len(pairs) - MAX_TESTS_PER_WARNING} more" if len(pairs) > MAX_TESTS_PER_WARNING else ""
+            out.append(f"session {s.get('session_id')} (wave {wid}) owns the source of {len(pairs)} test(s) that "
+                       f"no session in wave {wid} owns: {shown}{more}. If the session changes a version, "
+                       f"constant, schema or signature such a test pins, the gate fails: add the test to its "
+                       f"owned_paths, or plan the change as a request for a named session")
+    if len(out) > MAX_TEST_OWNERSHIP_WARNINGS:
+        extra = len(out) - MAX_TEST_OWNERSHIP_WARNINGS
+        out = out[:MAX_TEST_OWNERSHIP_WARNINGS] + [f"... and {extra} more test ownership warning(s)"]
+    return out
+
+
+def list_repo_files(build_root: str, limit: int = MAX_REPO_FILES) -> list[str]:
+    """build_root-relative file paths for unowned_test_warnings, skipping dot directories (.git,
+    .databricks, .build-status), SKIP_DIRS and files over MAX_TEST_FILE_BYTES; stops at limit."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(build_root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            try:
+                if os.path.getsize(full) > MAX_TEST_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            out.append(norm_path(os.path.relpath(full, build_root)))
+            if len(out) >= limit:
+                return out
+    return out
 
 
 # --- Task graph ----------------------------------------------------------------
